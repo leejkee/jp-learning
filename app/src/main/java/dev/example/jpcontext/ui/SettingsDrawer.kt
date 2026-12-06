@@ -91,6 +91,7 @@ private fun SettingsForm(
     val scope = rememberCoroutineScope()
     var original by remember { mutableStateOf<QwenProfile?>(null) }
     var region by remember { mutableStateOf(Region.MAINLAND) }
+    var baseUrl by remember { mutableStateOf(Region.MAINLAND.endpoint) }
     var model by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
     var replace by remember { mutableStateOf(false) }
@@ -99,19 +100,20 @@ private fun SettingsForm(
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var testJob by remember { mutableStateOf<Job?>(null) }
-    var testResult by remember(region, model, secret, replace) { mutableStateOf<String?>(null) }
+    var testResult by remember(region, baseUrl, model, secret, replace) { mutableStateOf<String?>(null) }
     LaunchedEffect(attempt) {
         error = null
         try {
             val stored = settings.profile()
             original = stored
             region = stored.region
+            baseUrl = stored.baseUrl
             model = stored.model
             replace = !stored.configured
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = "无法读取设置，请重试。" }
     }
-    val dirty = original?.let { it.region != region || it.model != model || secret.isNotEmpty() } == true
+    val dirty = original?.let { it.baseUrl != baseUrl || it.region != region || it.model != model || secret.isNotEmpty() } == true
     LaunchedEffect(dirty) { onDirty(dirty) }
     Column(
         Modifier.fillMaxHeight().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -130,10 +132,13 @@ private fun SettingsForm(
         Text("API 区域")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Region.entries.forEach {
-                FilterChip(selected = region == it, onClick = { region = it }, label = { Text(it.label) }, enabled = testJob == null && !saving)
+                FilterChip(selected = region == it, onClick = { region = it; baseUrl = it.endpoint }, label = { Text(it.label) }, enabled = testJob == null && !saving)
             }
         }
-        SupportingText(region.endpoint)
+        OutlinedTextField(baseUrl, { baseUrl = it }, label = { Text("文本 Base URL") }, singleLine = true, enabled = !saving && testJob == null)
+        val validUrl = runCatching { dev.example.jpcontext.data.settings.validatedEndpoint(baseUrl) }.isSuccess
+        if (!validUrl) SupportingText("请填写阿里云百炼官方 HTTPS 地址，以 /compatible-mode/v1 结尾。")
+        SupportingText("文本模型用于翻译与注音。qwen3-tts-flash 用于合成音频。")
         if (region != profile.region) SupportingText("请核对 API Key 是否属于所选区域。")
         if (replace) {
             OutlinedTextField(
@@ -147,12 +152,12 @@ private fun SettingsForm(
             TextButton(onClick = { replace = true }, enabled = testJob == null && !saving) { Text("更换密钥") }
         }
         OutlinedTextField(model, { model = it }, label = { Text("模型名称") }, singleLine = true, enabled = testJob == null && !saving)
-        Button(enabled = testJob == null && !saving && model.isNotBlank() && (!replace || secret.isNotBlank()), onClick = {
+        Button(enabled = testJob == null && !saving && validUrl && model.isNotBlank() && (!replace || secret.isNotBlank()), onClick = {
             saving = true
             onSaving(true)
             scope.launch {
                 try {
-                    settings.save(region, model, secret.takeIf { replace })
+                    settings.save(region, model, secret.takeIf { replace }, baseUrl)
                     onSaved()
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { error = "保存失败，请重新输入密钥并重试。" }
@@ -160,13 +165,13 @@ private fun SettingsForm(
             }
         }) { Text(if (saving) "保存中…" else "保存配置") }
         SupportingText("连接测试将发送固定日文「ねこ」，可能产生费用。")
-        TextButton(enabled = !saving && model.isNotBlank() && (!replace || secret.isNotBlank()), onClick = {
+        TextButton(enabled = !saving && validUrl && model.isNotBlank() && (!replace || secret.isNotBlank()), onClick = {
             if (testJob != null) {
                 testJob?.cancel()
             } else {
                 testJob = scope.launch {
                     try {
-                        val access = settings.access(region, model, secret.takeIf { replace })
+                        val access = settings.access(region, model, secret.takeIf { replace }, baseUrl)
                         QwenClient().analyze(access, SentenceTask("ねこ", null, emptySet(), false))
                         testResult = "文本 JSON 测试通过"
                     } catch (e: CancellationException) { throw e }

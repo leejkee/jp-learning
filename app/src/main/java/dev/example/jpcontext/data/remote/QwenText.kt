@@ -148,6 +148,7 @@ internal fun decodeSentence(raw: String, task: SentenceTask, model: String): Sen
 
 internal class QwenClient(private val client: OkHttpClient = sharedClient) {
     suspend fun analyze(access: QwenAccess, task: SentenceTask): SentenceResult {
+        if (access.model.contains("-tts", ignoreCase = true)) throw QwenFailure("所填模型用于语音合成，请为翻译和注音选择 Qwen 文本模型。")
         val content = buildJsonObject {
             put("schema_version", 4)
             putJsonArray("items") { add(task.json()) }
@@ -170,7 +171,7 @@ internal class QwenClient(private val client: OkHttpClient = sharedClient) {
             override fun isOneShot() = true
             override fun writeTo(sink: BufferedSink) { sink.write(contentBytes) }
         }
-        val request = Request.Builder().url(access.region.endpoint + "/chat/completions")
+        val request = Request.Builder().url(access.baseUrl + "/chat/completions")
             .header("Authorization", "Bearer " + access.key)
             .post(once).build()
         return suspendCancellableCoroutine { continuation ->

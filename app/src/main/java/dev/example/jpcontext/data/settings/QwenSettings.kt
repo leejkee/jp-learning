@@ -26,12 +26,14 @@ internal data class QwenProfile(
     val region: Region = Region.MAINLAND,
     val model: String = "qwen3-vl-flash",
     val configured: Boolean = false,
+    val baseUrl: String = region.endpoint,
 )
 
-internal class QwenAccess(val region: Region, val model: String, val key: String)
+internal class QwenAccess(val region: Region, val model: String, val key: String, val baseUrl: String = region.endpoint)
 
 internal class QwenSettings(context: Context) {
     private val store = context.applicationContext.qwenPreferences
+    private val endpointKey = stringPreferencesKey("base_url")
     private val regionKey = stringPreferencesKey("region")
     private val modelKey = stringPreferencesKey("model")
     private val ciphertext = stringPreferencesKey("ciphertext")
@@ -44,14 +46,16 @@ internal class QwenSettings(context: Context) {
             prefs[regionKey]?.let(Region::valueOf) ?: Region.MAINLAND,
             prefs[modelKey] ?: QwenProfile().model,
             prefs[ciphertext] != null,
+            prefs[endpointKey] ?: (prefs[regionKey]?.let(Region::valueOf) ?: Region.MAINLAND).endpoint,
         )
     }
 
-    suspend fun access(region: Region? = null, model: String? = null, draftKey: String? = null): QwenAccess =
+    suspend fun access(region: Region? = null, model: String? = null, draftKey: String? = null, baseUrl: String? = null): QwenAccess =
         withContext(Dispatchers.IO) {
             val prefs = store.data.first()
             val key = draftKey ?: decrypt(requireNotNull(prefs[ciphertext]), requireNotNull(prefs[iv])).decodeToString()
-            QwenAccess(region ?: Region.valueOf(requireNotNull(prefs[regionKey])), (model ?: requireNotNull(prefs[modelKey])).trim(), key.trim())
+            QwenAccess(region ?: Region.valueOf(requireNotNull(prefs[regionKey])), (model ?: requireNotNull(prefs[modelKey])).trim(), key.trim(),
+                validatedEndpoint(baseUrl ?: prefs[endpointKey] ?: (region ?: Region.valueOf(requireNotNull(prefs[regionKey]))).endpoint))
         }
 
     private fun existingKey(): SecretKey? =
@@ -66,7 +70,7 @@ internal class QwenSettings(context: Context) {
             .apply { init(spec) }.generateKey()
     }
 
-    suspend fun save(region: Region, model: String, replacement: String?) = withContext(Dispatchers.IO) {
+    suspend fun save(region: Region, model: String, replacement: String?, baseUrl: String = region.endpoint) = withContext(Dispatchers.IO) {
         require(model.isNotBlank())
         store.edit { prefs ->
             if (replacement != null) {
@@ -79,6 +83,7 @@ internal class QwenSettings(context: Context) {
                 // Verify the stored credential still opens before committing a new profile.
                 decrypt(requireNotNull(prefs[ciphertext]), requireNotNull(prefs[iv]))
             }
+            prefs[endpointKey] = validatedEndpoint(baseUrl)
             prefs[regionKey] = region.name
             prefs[modelKey] = model.trim()
         }
@@ -90,4 +95,14 @@ internal class QwenSettings(context: Context) {
         cipher.init(Cipher.DECRYPT_MODE, requireNotNull(existingKey()), GCMParameterSpec(128, Base64.decode(nonce, Base64.NO_WRAP)))
         return cipher.doFinal(Base64.decode(encoded, Base64.NO_WRAP))
     }
+}
+
+internal fun validatedEndpoint(input: String): String {
+    val url = java.net.URI(input.trim().trimEnd('/'))
+    val host = url.host.orEmpty()
+    require(url.scheme == "https" && url.port == -1 && url.rawUserInfo == null &&
+        url.rawQuery == null && url.rawFragment == null && url.rawPath == "/compatible-mode/v1")
+    require(host in setOf("dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com") ||
+        host.endsWith(".maas.aliyuncs.com"))
+    return url.toASCIIString()
 }
