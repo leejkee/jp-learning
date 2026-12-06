@@ -1,6 +1,6 @@
-# 日语语境学习 · M0
+# 日语语境学习 · M2
 
-单 Activity 的 Kotlin / Compose Material 3 Android 工程。启动后屏幕中央显示「M0 调试首页」，供验证 APK 安装和启动。临时应用名为「日语语境学习」，debug 安装包名为 `dev.example.jpcontext.debug`。需求和开发基线见 [PRD.md](PRD.md) 和 [DEV.md](DEV.md)。
+单 Activity 的 Kotlin / Compose Material 3 Android 工程。M2 可以使用固定分析样例在本地走完文本预览、保存、假名学习和复习。临时应用名为「日语语境学习」，debug 安装包名为 `dev.example.jpcontext.debug`。需求和开发基线见 [PRD.md](PRD.md) 和 [DEV.md](DEV.md)。
 
 ## Codex Cloud 初始化
 
@@ -33,4 +33,14 @@ adb shell am start -W -n dev.example.jpcontext.debug/dev.example.jpcontext.MainA
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-JVM 测试检查 debug 包名隔离；设备测试启动 Activity 并断言占位文本可见。PR 和 main 推送触发 CI，编译、Lint、JVM 报告及 debug APK 保留七天。独立的 API 35 模拟器作业执行启动测试。正式包名与发布签名在后续里程碑确认。
+JVM 测试覆盖假名、抽样、复习与固定样例；API 35 模拟器运行 Room 和 Compose 端到端测试。PR 和 main 推送触发 CI，编译、Lint、JVM 报告及 debug APK 保留七天。正式包名与发布签名在后续里程碑确认。
+
+
+## 手机体验
+
+1. 在「导入」选择「カノン / カメラ」，点击「分析并预览」。也可以复制这两条日文，用应用内「粘贴日文」按钮导入。同一句每次独立粘贴并确认才会增加一条记录。
+2. 看完中英译文，按需要取消勾选某句或修订译文，再点「保存所选句子」。知识库可按原文或译文搜索，也可查看详情、修订译文和删除。
+3. 打开「假名」，切换「片假名」，点「カ」。例句默认只显示原文。可以展开罗马音、选择中文或英文、查看详情或手动刷新。只有一条匹配时，刷新会保留当前显示。
+4. 打开「复习」并开始。输入高亮假名的罗马音，也可主动揭晓。提交后显示答案及译文，结束后查看结果。
+
+本里程碑支持固定样例和本地已有分析。Qwen 设置与联网分析安排在 M3，图片导入和系统 TTS 安排在 M4。

@@ -9,8 +9,10 @@ runner = "1.6.2"
 room = "2.7.2"
 ksp = "2.0.21-1.0.28"
 coroutines = "1.8.1"
+lifecycle = "2.8.3"
 
 [libraries]
+lifecycle-viewmodel = { module = "androidx.lifecycle:lifecycle-viewmodel", version.ref = "lifecycle" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 material3 = { module = "androidx.compose.material3:material3" }

@@ -40,6 +40,7 @@ ksp {
 
 dependencies {
     implementation(libs.room.runtime)
+    implementation(libs.lifecycle.viewmodel)
     implementation(libs.coroutines.core)
     ksp(libs.room.compiler)
     implementation(platform(libs.compose.bom))
