@@ -1,5 +1,9 @@
 package dev.example.jpcontext.ui
 
+import dev.example.jpcontext.data.SENTENCE_AUDIO
+import dev.example.jpcontext.data.hasIndependentKanaAudio
+import dev.example.jpcontext.data.kanaAudio
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -119,6 +123,7 @@ internal fun StudyScreen(model: LearningViewModel) {
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
+            if (hasIndependentKanaAudio(key)) AudioControls(model, null, kanaAudio(key), "朗读独立读音")
         }
         Row(
             Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -132,7 +137,7 @@ internal fun StudyScreen(model: LearningViewModel) {
             card.deleted -> SupportingText("例句已删除。点击刷新重新查找。")
             example == null -> SupportingText("还没有包含这个假名的例句。")
             else -> SectionCard {
-                SentenceSpeechButton(example.entry.text, example.version.readingKana)
+                AudioControls(model, example.version.id, SENTENCE_AUDIO, "朗读例句")
                 Text(coloredExample(example.entry.text, example.matches), style = MaterialTheme.typography.headlineSmall)
                 SupportingText("浅蓝：平假名　浅紫：片假名　浅金：汉字")
                 if (card.showReading) Text(example.version.romaji ?: "读音待补全")
@@ -243,6 +248,7 @@ internal fun ReviewScreen(model: LearningViewModel) {
                         Text(chinese)
                         Text(english)
                     }
+                    AudioControls(model, question.variantId, SENTENCE_AUDIO, "朗读例句")
                     Button(onClick = model::nextQuestion, enabled = !model.busy) {
                         Text(if (session.index + 1 == session.questions.size) "查看结果" else "下一题")
                     }

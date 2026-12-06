@@ -21,6 +21,7 @@ import dev.example.jpcontext.BuildConfig
 import dev.example.jpcontext.data.settings.QwenProfile
 import dev.example.jpcontext.data.settings.QwenSettings
 import dev.example.jpcontext.data.settings.Region
+import dev.example.jpcontext.data.settings.SpeechProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -93,6 +94,7 @@ private fun SettingsForm(
     var region by remember { mutableStateOf(Region.MAINLAND) }
     var baseUrl by remember { mutableStateOf(Region.MAINLAND.endpoint) }
     var model by remember { mutableStateOf("") }
+    var speech by remember { mutableStateOf(SpeechProfile()) }
     var secret by remember { mutableStateOf("") }
     var replace by remember { mutableStateOf(false) }
     var reveal by remember { mutableStateOf(false) }
@@ -109,11 +111,14 @@ private fun SettingsForm(
             region = stored.region
             baseUrl = stored.baseUrl
             model = stored.model
+            speech = stored.speech
             replace = !stored.configured
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = "无法读取设置，请重试。" }
     }
-    val dirty = original?.let { it.baseUrl != baseUrl || it.region != region || it.model != model || secret.isNotEmpty() } == true
+    val dirty = original?.let {
+        it.baseUrl != baseUrl || it.region != region || it.model != model || it.speech != speech || secret.isNotEmpty()
+    } == true
     LaunchedEffect(dirty) { onDirty(dirty) }
     Column(
         Modifier.fillMaxHeight().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -138,7 +143,6 @@ private fun SettingsForm(
         OutlinedTextField(baseUrl, { baseUrl = it }, label = { Text("文本 Base URL") }, singleLine = true, enabled = !saving && testJob == null)
         val validUrl = runCatching { dev.example.jpcontext.data.settings.validatedEndpoint(baseUrl) }.isSuccess
         if (!validUrl) SupportingText("请填写阿里云百炼官方 HTTPS 地址，以 /compatible-mode/v1 结尾。")
-        SupportingText("文本模型用于翻译与注音。qwen3-tts-flash 用于合成音频。")
         if (region != profile.region) SupportingText("请核对 API Key 是否属于所选区域。")
         if (replace) {
             OutlinedTextField(
@@ -151,13 +155,25 @@ private fun SettingsForm(
             Text("API Key 已配置")
             TextButton(onClick = { replace = true }, enabled = testJob == null && !saving) { Text("更换密钥") }
         }
-        OutlinedTextField(model, { model = it }, label = { Text("模型名称") }, singleLine = true, enabled = testJob == null && !saving)
-        Button(enabled = testJob == null && !saving && validUrl && model.isNotBlank() && (!replace || secret.isNotBlank()), onClick = {
+        OutlinedTextField(model, { model = it }, label = { Text("文本模型名称") }, singleLine = true, enabled = testJob == null && !saving)
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Switch(speech.enabled, { speech = speech.copy(enabled = it) }, enabled = testJob == null && !saving)
+            Text("保存时准备离线音频", Modifier.padding(start = 12.dp))
+        }
+        if (speech.enabled) {
+            SupportingText("保存后会把缺少音频的日文和读音发送到百炼，可能产生费用。音频准备好后可离线播放。")
+            OutlinedTextField(speech.model, { speech = speech.copy(model = it) }, label = { Text("语音模型") },
+                singleLine = true, enabled = testJob == null && !saving)
+            OutlinedTextField(speech.voice, { speech = speech.copy(voice = it) }, label = { Text("语音音色") },
+                singleLine = true, enabled = testJob == null && !saving)
+        }
+        Button(enabled = testJob == null && !saving && validUrl && model.isNotBlank() &&
+            speech.model.isNotBlank() && speech.voice.isNotBlank() && (!replace || secret.isNotBlank()), onClick = {
             saving = true
             onSaving(true)
             scope.launch {
                 try {
-                    settings.save(region, model, secret.takeIf { replace }, baseUrl)
+                    settings.save(region, model, secret.takeIf { replace }, baseUrl, speech)
                     onSaved()
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { error = "保存失败，请重新输入密钥并重试。" }

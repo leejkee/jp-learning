@@ -22,9 +22,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,6 +36,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.example.jpcontext.data.VariantDetail
+import dev.example.jpcontext.data.AudioStatus
+import dev.example.jpcontext.data.SENTENCE_AUDIO
+import dev.example.jpcontext.data.isSingleKanji
+import dev.example.jpcontext.data.kanjiAudio
+import dev.example.jpcontext.data.wordAudio
 import dev.example.jpcontext.domain.MockTextAnalyzer
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -104,7 +111,6 @@ private fun PreviewCard(item: PreviewItem, model: LearningViewModel) {
             )
             Text(item.text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         }
-        SentenceSpeechButton(item.text, analysis?.readingKana)
         if (analysis == null) {
             TextButton(onClick = { confirm = false }, enabled = !model.busy) { Text("用 Qwen 翻译") }
         } else {
@@ -173,14 +179,23 @@ internal fun EntryDetailScreen(model: LearningViewModel) {
     val detail = model.detail ?: return
     val variant = model.variant ?: return
     val current = variant.version
+    val audio by remember(model, current.id) { model.audio.observeVersion(current.id) }.collectAsState(emptyList())
     var confirmDelete by rememberSaveable(detail.entry.id) { mutableStateOf(false) }
+    var confirmAudio by rememberSaveable(current.id) { mutableStateOf(false) }
     var editing by rememberSaveable(current.id) { mutableStateOf(false) }
     var zh by rememberSaveable(current.id) { mutableStateOf(current.translationZh) }
     var en by rememberSaveable(current.id) { mutableStateOf(current.translationEn) }
     Page {
         SectionCard {
             Text(detail.entry.text, style = MaterialTheme.typography.headlineMedium)
-            SentenceSpeechButton(detail.entry.text, current.readingKana)
+            AudioControls(model, current.id, SENTENCE_AUDIO, "朗读整句")
+            if (audio.isNotEmpty()) {
+                val ready = audio.count { it.status == AudioStatus.READY }
+                SupportingText(if (ready == audio.size) "离线音频已就绪" else "离线音频 $ready / ${audio.size} 已就绪")
+            }
+            TextButton(onClick = { confirmAudio = true }, enabled = !model.busy) {
+                Text(if (audio.isEmpty()) "准备离线音频" else "按当前设置准备音频")
+            }
             current.readingKana?.let { Text(it) }
             current.romaji?.let { SupportingText(it) }
             if (detail.variants.size > 1) {
@@ -204,7 +219,7 @@ internal fun EntryDetailScreen(model: LearningViewModel) {
                 }
             }
         }
-        Words(variant)
+        Words(variant, model)
         if (variant.sources.isNotEmpty()) {
             val sources = variant.sources.map {
                 when (it.kind) {
@@ -217,6 +232,13 @@ internal fun EntryDetailScreen(model: LearningViewModel) {
         }
         OutlinedButton(onClick = { confirmDelete = true }, enabled = !model.busy) { Text("删除记录") }
     }
+    if (confirmAudio) AlertDialog(
+        onDismissRequest = { confirmAudio = false },
+        title = { Text("准备离线音频？") },
+        text = { Text("缺少音频的日文和读音会发送到百炼进行合成，可能产生费用。") },
+        confirmButton = { TextButton(onClick = { confirmAudio = false; model.prepareAudio() }) { Text("确认准备") } },
+        dismissButton = { TextButton(onClick = { confirmAudio = false }) { Text("取消") } },
+    )
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -229,7 +251,7 @@ internal fun EntryDetailScreen(model: LearningViewModel) {
 }
 
 @Composable
-private fun Words(variant: VariantDetail) {
+private fun Words(variant: VariantDetail, model: LearningViewModel) {
     val words = variant.tokens.filter { it.meaningZh != null }
     if (words.isEmpty()) return
     SectionTitle("词汇")
@@ -237,6 +259,11 @@ private fun Words(variant: VariantDetail) {
         for (token in words) {
             Text(token.surface, style = MaterialTheme.typography.titleMedium)
             SupportingText(listOfNotNull(token.readingKana, token.romaji, token.meaningZh).joinToString(" · "))
+            if (!token.readingKana.isNullOrBlank()) {
+                AudioControls(model, variant.version.id, wordAudio(token.ordinal), "朗读单词")
+                if (token.isSingleKanji())
+                    AudioControls(model, variant.version.id, kanjiAudio(token.ordinal), "朗读汉字读音")
+            }
         }
     }
 }

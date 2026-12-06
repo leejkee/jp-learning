@@ -1,6 +1,7 @@
 package dev.example.jpcontext.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Embedded
@@ -259,15 +260,22 @@ internal interface LearningDao {
 
 @Database(
     entities = [Entry::class, ImportReceipt::class, AnalysisVersion::class, EntrySource::class,
-        Word::class, EntryToken::class, PronunciationSpan::class, KanaRow::class, ReadingRow::class, KanaProgress::class, ReviewRow::class],
-    version = 1,
+        Word::class, EntryToken::class, PronunciationSpan::class, KanaRow::class, ReadingRow::class, KanaProgress::class, ReviewRow::class,
+        AudioAsset::class, PronunciationAudio::class],
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
     exportSchema = true,
 )
 abstract class LearningDatabase : RoomDatabase() {
     internal abstract fun learningDao(): LearningDao
+    internal abstract fun audioDao(): AudioDao
 
     companion object {
-        fun open(context: Context): LearningDatabase =
-            Room.databaseBuilder(context.applicationContext, LearningDatabase::class.java, "learning.db").build()
+        @Volatile private var instance: LearningDatabase? = null
+
+        fun open(context: Context): LearningDatabase = instance ?: synchronized(this) {
+            instance ?: Room.databaseBuilder(context.applicationContext, LearningDatabase::class.java, "learning.db")
+                .build().also { instance = it }
+        }
     }
 }

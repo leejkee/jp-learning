@@ -26,6 +26,7 @@ android {
         compose = true
         buildConfig = true
     }
+    sourceSets["androidTest"].assets.srcDir("schemas")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -39,6 +40,7 @@ ksp {
 }
 
 dependencies {
+    implementation(libs.work.runtime)
     implementation(libs.room.runtime)
     implementation(libs.okhttp)
     implementation(libs.serialization.json)

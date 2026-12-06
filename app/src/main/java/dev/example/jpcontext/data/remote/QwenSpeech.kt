@@ -1,0 +1,125 @@
+package dev.example.jpcontext.data.remote
+
+import dev.example.jpcontext.data.AudioAsset
+import dev.example.jpcontext.data.settings.Region
+import java.io.IOException
+import java.io.OutputStream
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.Response
+import okio.BufferedSink
+
+internal class SpeechFailure(message: String) : IOException(message)
+
+internal fun speechDownloadUrl(value: String): HttpUrl {
+    val url = value.toHttpUrlOrNull() ?: throw SpeechFailure("语音下载地址无效。")
+    if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.port !in setOf(80, 443) ||
+        !Regex("""dashscope-result(?:-[a-z0-9-]+)?\.oss-[a-z0-9-]+\.aliyuncs\.com""").matches(url.host)
+    ) throw SpeechFailure("语音下载地址不受信任。")
+    return url.newBuilder().scheme("https").port(443).fragment(null).build()
+}
+
+internal class QwenSpeech(
+    private val client: OkHttpClient = http,
+    private val apiUrl: (Region) -> HttpUrl = { region ->
+        val host = region.endpoint.toHttpUrl().host
+        "https://$host/api/v1/services/aigc/multimodal-generation/generation".toHttpUrl()
+    },
+    private val downloadUrl: (String) -> HttpUrl = ::speechDownloadUrl,
+) {
+    suspend fun download(asset: AudioAsset, key: String, destination: OutputStream) {
+        if (asset.synthesisText.codePointCount(0, asset.synthesisText.length) > 600)
+            throw SpeechFailure("这段读音文本超过语音模型的 600 字限制。")
+        val bytes = buildJsonObject {
+            put("model", asset.model)
+            putJsonObject("input") {
+                put("text", asset.synthesisText)
+                put("voice", asset.voice)
+                put("language_type", "Japanese")
+            }
+        }.toString().encodeToByteArray()
+        val body = object : RequestBody() {
+            override fun contentType() = "application/json".toMediaType()
+            override fun contentLength() = bytes.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
+        }
+        val request = Request.Builder().url(apiUrl(Region.valueOf(asset.region)))
+            .header("Authorization", "Bearer $key").post(body).build()
+        val url = execute(request) { response ->
+            if (!response.isSuccessful) throw SpeechFailure(when (response.code) {
+                401, 403 -> "语音合成鉴权失败，请检查密钥、区域与模型权限。"
+                400, 404 -> "语音合成请求被拒绝，请检查语音模型与音色。"
+                429 -> "语音合成受限，请稍后重试。"
+                else -> "语音合成服务暂不可用，请稍后重试。"
+            })
+            val source = requireNotNull(response.body).source()
+            require(!source.request(128 * 1024L))
+            val result = Json.parseToJsonElement(source.readUtf8()).jsonObject
+            val output = result.getValue("output").jsonObject
+            require(output["finish_reason"]?.jsonPrimitive?.contentOrNull == "stop")
+            downloadUrl(requireNotNull(output.getValue("audio").jsonObject["url"]?.jsonPrimitive?.contentOrNull))
+        }
+        // The signed download URL carries its own authorization.
+        execute(Request.Builder().url(url).build()) { response ->
+            if (!response.isSuccessful) throw SpeechFailure("语音文件下载失败，请重试。")
+            val audio = requireNotNull(response.body)
+            val limit = 24 * 1024 * 1024L
+            require(audio.contentLength() <= limit)
+            audio.byteStream().use { input ->
+                val buffer = ByteArray(8192)
+                var size = 0L
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    size += count
+                    require(size <= limit)
+                    destination.write(buffer, 0, count)
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> execute(request: Request, read: (Response) -> T): T =
+        suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWithException(SpeechFailure("语音服务连接中断或超时，请重试。"))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        continuation.resume(response.use(read))
+                    } catch (e: Exception) {
+                        continuation.resumeWithException(e as? SpeechFailure ?: SpeechFailure("语音结果无效或无法保存。"))
+                    }
+                }
+            })
+        }
+
+    companion object {
+        private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS).callTimeout(90, TimeUnit.SECONDS)
+            .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+    }
+}
