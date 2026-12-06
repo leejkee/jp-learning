@@ -149,19 +149,21 @@ JSON Object 只保障可解析形式，不保证业务正确。实现版本化 s
 
 ## 5. 本地数据库
 
-Room v1；主键默认 Long 自增；时间使用 UTC epoch milliseconds。所有外键、唯一索引和迁移通过测试验证。禁止 destructive migration。
+Room v1。除使用自然键或幂等键的表外，主键用 Long 自增。时间用 UTC epoch milliseconds。使用 Room 2.7.2 和与 Kotlin 2.0.21 匹配的 KSP 生成实现及 schema 快照。所有外键、唯一索引和迁移通过测试验证。禁止 destructive migration。
 
 | 表 | 主要字段 / 约束 |
 |---|---|
 | entries | id, text, normalized_text, created_at, updated_at；事务内按导入事件 ID 和候选序号唯一登记已处理项；仅新的粘贴事件经确认可增加同文记录。不同记录按 ID 等概率参与抽样 |
 | entry_analysis_variants | id, entry_id FK, confirmed_at, reading_kana 和 romaji 在仅有翻译时可空，translation_zh, translation_en, grammar_zh, analysis_model, schema_version；每次保存至少一个版本；默认按 confirmed_at、id 降序取首个 |
+| import_receipts | 导入事件 ID 与候选序号为联合主键；保存的记录 ID 作为结果，保留凭证可防止删除后旧重试恢复条目 |
 | entry_sources | id, variant_id FK, kind(paste/manual/image), label, created_at；同一 entry 可有多个来源；重复来源不自动增加接触计数 |
 | words | id, surface, reading_kana, romaji, meaning_zh, pos, origin；UNIQUE(surface, reading_kana, meaning_zh)；同形异义保留 |
 | entry_tokens | variant_id FK, ordinal, word_id nullable FK, surface, reading_kana, romaji, meaning_zh, kind, start_utf16, end_utf16；PK(variant_id, ordinal)；偏移由程序按 surface 长度计算，非模型生成 |
+| pronunciation_spans | 分析版本 ID 与原文 UTF-16 区间组成主键，记录该处经确认的罗马音。用于点读和判分；例句由原文抽样 |
 | kana_definitions | kana_key PK, script, kind, base_key nullable；预置 92 个基本假名及扩展字符定义；预置定义不可由 LLM 修改；非预置缺项允许在确认后插入，保留来源与说明 |
 | kana_readings | id, kana_key FK, romaji, usage_zh；一个定义可有多个已确认读音，每项均标明用法；组合假名单元有自己的定义 |
 | kana_progress | kana_key PK/FK, state, exposure_count, correct_streak, last_review_at, first_streak_correct_at, due_at |
-| reviews | id, kana_key FK, entry_id nullable FK, answer, result(correct/wrong/reveal), reviewed_at；删除条目时 entry_id SET NULL |
+| reviews | attempt_id PK, kana_key FK, variant_id nullable FK, start_utf16, end_utf16, expected_romaji, answer, result(correct/wrong/reveal), reviewed_at；删除分析版本时 variant_id SET NULL |
 
 每次确认保存时，句子、分词、来源和假名进度在同一事务写入。按字查例句时逐条扫描本地原文，从匹配记录等概率抽一条；首次选取后保存所选记录 ID，仅响应手动刷新重新抽取，规则见[文本数据流](docs/text-data-flow.md)。删除句子级联清理其分词、来源和分析版本。历史接触和复习进度保留。复习记录可引用实际出题的例句。
 

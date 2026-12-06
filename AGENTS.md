@@ -1,6 +1,6 @@
 # 项目开发约束
 
-- 先读根目录 PRD.md、DEV.md，按需求 ID 和里程碑工作。当前授权范围为 DEV §11 M0，仅保留可启动的占位首页和构建验证。
+- 先读根目录 PRD.md、DEV.md，按需求 ID 和里程碑工作。按 DEV §11 逐阶段交付。本次实现 M1 本地领域模型。
 - 使用 Kotlin、Compose Material 3、单 Activity、单 app 模块、minSdk 26、JDK 17 和仓库内 Gradle Wrapper。用版本目录管理直接依赖，禁止动态依赖。
 - 依赖、API 协议、数据库 schema 或签名配置变更须说明原因及影响。M0 不引入 Qwen、Room、学习逻辑或发布流程。
 - 自动化测试使用 mock 或自包含数据，不访问真实账号。不提交真实 API Key、签名私钥、用户资料或私人截图，不将秘密注入 APK 或日志。
