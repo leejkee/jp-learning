@@ -67,7 +67,7 @@ flowchart TD
     B --> C[TextAnalyzer 请求 Qwen]
     C --> D[反序列化与语义校验]
     D --> E[用户预览及选择]
-    E --> F[本地假名提取和关联计算]
+    E --> F[本地提取本次接触的假名]
     F --> G[Room transaction]
     G --> H[知识库及复习]
     C --> I[取消或失败]
@@ -147,24 +147,23 @@ Room v1；主键默认 Long 自增；时间使用 UTC epoch milliseconds。所�
 
 | 表 | 主要字段 / 约束 |
 |---|---|
-| entries | id, text, normalized_text, reading_kana, romaji, translation_zh, translation_en, grammar_zh, created_at, updated_at, analysis_model, schema_version；UNIQUE(normalized_text, reading_kana, translation_zh) 用于初版内容去重；译文修改若冲突则合并或提示 |
+| entries | id, text, normalized_text, reading_kana, romaji, translation_zh, translation_en, grammar_zh, created_at, updated_at, analysis_model, schema_version；允许相同原文多次保存；单次保存操作使用幂等标识，例句扫描发生重复碰撞时合并 |
+| entry_analysis_variants | 重复合并时保存不同的已确认分析，包括成对的中英译文、读音、分词及其来源；从保留的 entry 打开 |
 | entry_sources | id, entry_id FK, kind(text/image), label, created_at；同一 entry 可有多个来源；重复来源不自动增加接触计数 |
 | words | id, surface, reading_kana, romaji, meaning_zh, pos, origin；UNIQUE(surface, reading_kana, meaning_zh)；同形异义保留 |
 | entry_tokens | entry_id FK, ordinal, word_id nullable FK, surface, reading_kana, romaji, meaning_zh, kind, start_utf16, end_utf16；PK(entry_id, ordinal)；偏移由程序按 surface 长度计算，非模型生成 |
 | kana_definitions | kana_key PK, script, romaji, kind, base_key nullable；预置 92 个基本假名及扩展字符定义；预置定义不可由 LLM 修改；非预置缺项允许在确认后插入，保留来源与说明 |
-| entry_char_occurrences | entry_id FK, ordinal, script(kana/kanji), char_key, start_utf16, end_utf16；PK(entry_id, ordinal)，索引 (script, char_key, entry_id) 支持历史例句反查；随 entry 级联删除 |
-| entry_kana | entry_id FK, kana_key FK, occurrence_count, context_kind(surface/reading)；PK(entry_id, kana_key, context_kind) |
 | kana_progress | kana_key PK/FK, state, exposure_count, correct_streak, last_review_at, first_streak_correct_at, due_at |
 | reviews | id, kana_key FK, entry_id nullable FK, answer, result(correct/wrong/reveal), reviewed_at；删除条目时 entry_id SET NULL |
 
-所有关联写入、重复判定、接触进度更新同一 transaction。entry 删除级联 tokens/sources/entry_kana；历史复习与已发生的接触状态保留，复习候选仅来自仍存在的 entry。无引用词汇可清理。相同原文但不同读音/含义允许保存；完全重复时展示已有记录而不是自动新增接触。不同译文可能造成近重复，后续可增加人工合并，首版不做模糊合并。
+每次确认保存时，句子、分词、来源和假名进度在同一事务写入。按字查例句时按稳定顺序逐条扫描原文，匹配规则、刷新游标、碰撞合并事务见[文本数据流](docs/text-data-flow.md)。删除句子级联清理其分词、来源和分析版本。历史接触和复习进度保留。复习记录可引用实际出题的例句。
 
 ### 5.1 假名提取与读音
 
 - 从原文 NFC 后的 Unicode code point 提取假名；半角片假名仅在提取副本上做针对性全角转换，原文保持原样。处理组合浊点。
 - 92 个基本字符为固定定义，平假名与片假名分别计数，不将一个自动视为另一个已掌握。
 - 浊音、半浊音、小假名、促音、长音符和拗音组合作为扩展条目；拗音例如 キャ 按组合单元解释，底层保留キ/ャ位置，不误标为 kiya。扩展字符不会自动增加对应基本字符掌握数。
-- 汉字注音产生的假名可建立 `reading` 类型关联供浏览，V0.1 默认只将 `surface` 计入基本覆盖及复习资格；这避免把模型自动补出的假名当作实际见过的字符。
+- 汉字注音随分词保存。只有原文字面出现的假名计入覆盖并参与例句匹配。
 - 对 `カノン` 提取 カ、ノ、ン；随后 `カメラ` 新增 メ、ラ，覆盖 5/46。原文无假名时仍可保存和朗读，但不强行增加假名覆盖。
 - 罗马音映射表由本地静态资源维护，采用 Hepburn 规则，接受常见输入形式（如 shi、si；wo、o 对独立ヲ/を按定义接受），答案归一化不得模糊接受错误假名。
 
@@ -173,7 +172,7 @@ Room v1；主键默认 Long 自增；时间使用 UTC epoch milliseconds。所�
 无需 FSRS。`ReviewScheduler` 为纯 Kotlin 可测试模块，通过注入 Clock 计算结果。
 
 - 新保存时登记字符接触次数（按不同确认保存条目计，不按字符在一句内重复次数计）。
-- 从已有原文关联中选择可复习字符，优先已到期、曾错误、未测试的字符；相同优先级随机，短会话默认 10 题，候选不足则缩短；避免连续重复同一字符。
+- 从学习进度选择字符，并通过逐条原文匹配确认仍有可复习例句，优先已到期、曾错误、未测试的字符；相同优先级随机，短会话默认 10 题，候选不足则缩短；避免连续重复同一字符。
 - 在真实文本中突出目标字符，隐藏罗马音和语音直到提交；默认输入罗马音，不要求记住整句。对于长音/促音等上下文依赖单元，V0.1 仅展示及解释，暂不出孤立音题。
 - correct：连续正确计数+1；前两次建议间隔 10 分钟、1 天；达到连续 3 次且跨度 ≥24h 判为 mastered，下次 7 天；未满足跨度则次日再评估。
 - wrong/reveal：清空连续正确次数，状态 learning，下次建议 10 分钟；允许立即结束会话。手动复习可提前，但不得绕过掌握时间条件。
