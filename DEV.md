@@ -149,8 +149,8 @@ Room v1；主键默认 Long 自增；时间使用 UTC epoch milliseconds。所�
 
 | 表 | 主要字段 / 约束 |
 |---|---|
-| entries | id, text, normalized_text, created_at, updated_at；允许相同原文多次保存；事务内按保存操作 ID 和候选序号登记已处理项，登记记录在句子合并后保留，例句扫描发生重复碰撞时合并 |
-| entry_analysis_variants | id, entry_id FK, confirmed_at, reading_kana, romaji, translation_zh, translation_en, grammar_zh, analysis_model, schema_version；每次保存至少一个版本，合并时转移所有版本；默认按 confirmed_at、id 降序取首个 |
+| entries | id, text, normalized_text, created_at, updated_at；允许相同原文多次保存；事务内按保存操作 ID 和候选序号登记已处理项；不同保存操作产生的同文记录均保留并独立参与抽样 |
+| entry_analysis_variants | id, entry_id FK, confirmed_at, reading_kana, romaji, translation_zh, translation_en, grammar_zh, analysis_model, schema_version；每次保存至少一个版本；默认按 confirmed_at、id 降序取首个 |
 | entry_sources | id, variant_id FK, kind(text/image), label, created_at；同一 entry 可有多个来源；重复来源不自动增加接触计数 |
 | words | id, surface, reading_kana, romaji, meaning_zh, pos, origin；UNIQUE(surface, reading_kana, meaning_zh)；同形异义保留 |
 | entry_tokens | variant_id FK, ordinal, word_id nullable FK, surface, reading_kana, romaji, meaning_zh, kind, start_utf16, end_utf16；PK(variant_id, ordinal)；偏移由程序按 surface 长度计算，非模型生成 |
@@ -158,7 +158,7 @@ Room v1；主键默认 Long 自增；时间使用 UTC epoch milliseconds。所�
 | kana_progress | kana_key PK/FK, state, exposure_count, correct_streak, last_review_at, first_streak_correct_at, due_at |
 | reviews | id, kana_key FK, entry_id nullable FK, answer, result(correct/wrong/reveal), reviewed_at；删除条目时 entry_id SET NULL |
 
-每次确认保存时，句子、分词、来源和假名进度在同一事务写入。按字查例句时按稳定顺序逐条扫描原文，匹配规则、刷新游标、碰撞合并事务见[文本数据流](docs/text-data-flow.md)。删除句子级联清理其分词、来源和分析版本。历史接触和复习进度保留。复习记录可引用实际出题的例句。
+每次确认保存时，句子、分词、来源和假名进度在同一事务写入。按字查例句时逐条扫描本地原文，从匹配记录等概率抽一条；按记录 ID 处理刷新和单条回退，规则见[文本数据流](docs/text-data-flow.md)。删除句子级联清理其分词、来源和分析版本。历史接触和复习进度保留。复习记录可引用实际出题的例句。
 
 ### 5.1 假名提取与读音
 
@@ -173,7 +173,7 @@ Room v1；主键默认 Long 自增；时间使用 UTC epoch milliseconds。所�
 
 无需 FSRS。`ReviewScheduler` 为纯 Kotlin 可测试模块，通过注入 Clock 计算结果。
 
-- 新保存时登记字符接触次数（每次主动保存一条句子，其中各不同假名各计一次；重试、刷新、合并均不增加接触次数，重复保存不增加覆盖字符数）。
+- 新保存时登记字符接触次数（每次主动保存一条句子，其中各不同假名各计一次；重试、刷新均不增加接触次数，重复保存不增加覆盖字符数）。
 - 从学习进度选择字符，并通过逐条原文匹配确认仍有可复习例句，优先已到期、曾错误、未测试的字符；相同优先级随机，短会话默认 10 题，候选不足则缩短；避免连续重复同一字符。
 - 在真实文本中突出目标字符，隐藏罗马音和语音直到提交；默认输入罗马音。句中读音题从出题版本取语境音作为答案，与该处标音和揭晓后的播放一致；独立假名识别按标准音判分。对于长音/促音等上下文依赖单元，V0.1 仅展示及解释，暂不出孤立音题。
 - correct：连续正确计数+1；前两次建议间隔 10 分钟、1 天；达到连续 3 次且跨度 ≥24h 判为 mastered，下次 7 天；未满足跨度则次日再评估。
@@ -267,7 +267,7 @@ gh release create "$GITHUB_REF_NAME" dist/*.apk dist/SHA256SUMS.txt \
 | 任务 | 交付物 / 完成条件 |
 |---|---|
 | M0 工程与云环境 | Gradle 工程、AGENTS.md、setup 脚本、CI，首个 debug APK；Cloud/CI 可重复构建 |
-| M1 本地领域模型 | kana 静态定义、Room、提取/去重、复习规则、单元测试 |
+| M1 本地领域模型 | kana 静态定义、Room、字符提取、按记录抽取例句、复习规则、单元测试 |
 | M2 学习闭环（mock） | 文本输入→mock分析→预览→保存→知识库→复习；先用固定 fixture 验证 UI |
 | M3 Qwen 接入 | 设置与安全存储、API adapter、协议校验、超时/取消/错误处理；真实 API 真机验证 |
 | M4 图片与语音 | 图片选择/分享、压缩、候选文本选择、TTS；真机验证 |
@@ -289,4 +289,4 @@ M0 优先于业务功能，先证明全云构建与安装链路可行。每个 M
 
 ## 13. 尚未验证与待决事项
 
-这是设计规范，不是已经实现的代码。未实际创建仓库、安装 SDK、执行构建或调用 Qwen；需由 M0/M3 验证真实环境与模型权限。默认模型、区域、minSdk、复习阈值、图片上限、数据库初版去重策略均为可调整的初步设计。正式包名、仓库公开性及签名证书由用户决定。GitHub 套餐可能影响 environment 审批可用性；若不支持应保留人工审核及 tag 控制。发布 workflow 的具体 action SHA、SDK/JDK/Gradle 版本及 schema 文件在初始化时锁定并提交，不在本文虚构已验证值。
+这是设计规范，不是已经实现的代码。未实际创建仓库、安装 SDK、执行构建或调用 Qwen；需由 M0/M3 验证真实环境与模型权限。默认模型、区域、minSdk、复习阈值、图片上限、例句抽样策略均为可调整的初步设计。正式包名、仓库公开性及签名证书由用户决定。GitHub 套餐可能影响 environment 审批可用性；若不支持应保留人工审核及 tag 控制。发布 workflow 的具体 action SHA、SDK/JDK/Gradle 版本及 schema 文件在初始化时锁定并提交，不在本文虚构已验证值。
