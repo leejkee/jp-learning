@@ -1,5 +1,7 @@
 package dev.example.jpcontext.ui
 
+import androidx.room.withTransaction
+
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +72,8 @@ internal class LearningViewModel(application: Application, private val qwen: Qwe
     constructor(application: Application) : this(application, QwenClient())
 
     private val database = LearningDatabase.open(application)
+    val audio = dev.example.jpcontext.data.AudioRepository(application, database)
+    private val settings = QwenSettings(application)
     private lateinit var repository: LearningRepository
     private var importId = newImportId()
     private var source = SourceKind.MANUAL
@@ -127,6 +131,13 @@ internal class LearningViewModel(application: Application, private val qwen: Qwe
         catalog = repository.catalog()
         loadProgress()
         initialized = true
+        try {
+            audio.resume()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            notice = "音频任务未能恢复，请重开应用或重新准备音频。"
+        }
     }
 
     fun navigate(destination: Screen) {
@@ -200,7 +211,6 @@ internal class LearningViewModel(application: Application, private val qwen: Qwe
             }
         }
 
-    private val settings = QwenSettings(application)
     private var request: Job? = null
     var requesting by mutableStateOf(false)
         private set
@@ -269,16 +279,51 @@ internal class LearningViewModel(application: Application, private val qwen: Qwe
         }
         work("未能保存，所选句子仍在预览中。") {
             val candidates = selected.map { ImportCandidate(it.ordinal, it.text, requireNotNull(it.analysis), newKana = it.newKana, analysisSource = it.analysisSource) }
-            repository.saveImport(importId, source, candidates)
+            val profile = try {
+                settings.profile()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            database.withTransaction {
+                val saved = repository.saveImport(importId, source, candidates).filterNotNull()
+                if (profile != null && profile.configured && profile.speech.enabled) audio.register(saved, profile)
+            }
+            val audioNotice = try {
+                if (profile == null) "未能读取音频配置，可在详情中准备音频。"
+                else if (profile.configured && profile.speech.enabled) {
+                    audio.resume()
+                    "可在知识库详情查看音频准备状态。"
+                } else ""
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                "音频任务未能排队，可在详情中重新准备。"
+            }
             catalog = repository.catalog()
             loadProgress()
             query = ""
             loadEntries(reset = true)
             startImport("", SourceKind.MANUAL)
             screen = Screen.LIBRARY
-            notice = "所选句子已存入知识库。"
+            notice = "所选句子已存入知识库。" + audioNotice
         }
     }
+
+    fun prepareAudio() = work("无法准备音频，请重试。") {
+        val profile = settings.profile()
+        if (!profile.configured || !profile.speech.enabled) {
+            notice = "请在 Qwen 设置中启用云端音频并保存配置。"
+            return@work
+        }
+        val current = requireNotNull(variant).version
+        audio.register(listOf(current.entryId), profile, current.id)
+        audio.resume()
+        notice = "可在下方查看各项音频的准备状态。"
+    }
+
+    fun retryAudio(id: String) = work("无法重试这个音频。") { audio.retry(id) }
 
     fun editQuery(value: String) {
         query = value
@@ -319,7 +364,11 @@ internal class LearningViewModel(application: Application, private val qwen: Qwe
         val existing = requireNotNull(detail)
         val current = requireNotNull(variant)
         val previous = current.toDraft(KanaText.occurrences(existing.entry.text, catalog))
-        val id = repository.revise(existing.entry.id, current.version.id, previous.copy(translationZh = zh, translationEn = en))
+        val id = database.withTransaction {
+            val newVersion = repository.revise(existing.entry.id, current.version.id, previous.copy(translationZh = zh, translationEn = en))
+            database.audioDao().copyLinks(current.version.id, newVersion)
+            newVersion
+        }
         val revised = requireNotNull(repository.detail(existing.entry.id))
         detail = revised
         selectVersion(revised.variants.first { it.version.id == id })
@@ -420,7 +469,6 @@ internal class LearningViewModel(application: Application, private val qwen: Qwe
     }
 
     override fun onCleared() {
-        database.close()
         super.onCleared()
     }
 

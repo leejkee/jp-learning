@@ -5,33 +5,33 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.compose.runtime.CompositionLocalProvider
+import dev.example.jpcontext.platform.LocalAudioPlayer
 import dev.example.jpcontext.ui.LearningApp
 import dev.example.jpcontext.ui.LearningViewModel
+import dev.example.jpcontext.ui.LocalPlayer
 
 class MainActivity : ComponentActivity() {
-    private lateinit var speech: dev.example.jpcontext.platform.AndroidSentenceSpeech
+    private lateinit var player: LocalAudioPlayer
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val model = ViewModelProvider(this)[LearningViewModel::class.java]
-        speech = dev.example.jpcontext.platform.AndroidSentenceSpeech(this) {
+        player = LocalAudioPlayer(lifecycleScope) {
             android.widget.Toast.makeText(this, it, android.widget.Toast.LENGTH_LONG).show()
         }
         setContent {
-            androidx.compose.runtime.CompositionLocalProvider(dev.example.jpcontext.ui.LocalSentenceSpeech provides speech) {
+            CompositionLocalProvider(LocalPlayer provides player) {
                 LearningApp(model)
             }
         }
     }
 
     override fun onStop() {
-        speech.stop()
+        player.stop()
         super.onStop()
     }
 
-    override fun onDestroy() {
-        speech.close()
-        super.onDestroy()
-    }
 }

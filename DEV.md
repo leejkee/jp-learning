@@ -16,7 +16,7 @@
 | 状态管理 | ViewModel、StateFlow、Coroutines |
 | 持久化 | Room / SQLite，设置用 DataStore，密钥采用 Android Keystore 支持的加密存储 |
 | HTTP / JSON | OkHttp + kotlinx.serialization；Qwen OpenAI-compatible API |
-| 语音 | Android TextToSpeech，不依赖 Qwen 音频模型 |
+| 语音 | DashScope Qwen-TTS 合成，WorkManager 管理联网任务，Android MediaPlayer 播放本地 WAV |
 | 图片 | 系统 Photo Picker / SAF 回退、ACTION_SEND；本地解码和压缩 |
 | 构建 | Gradle Wrapper、AGP、JDK 17 或所选 AGP 要求的版本、版本目录 |
 | 测试 | JVM JUnit、MockWebServer、Room/Compose instrumentation test（CI 或真机） |
@@ -189,7 +189,7 @@ Room v1。除使用自然键或幂等键的表外，主键用 Long 自增。时�
 
 ## 7. TTS 与权限
 
-封装 `SpeechPlayer`，初始化异步完成后才允许播放。检查 `Locale.JAPAN`、语言数据状态及 voices，优先 `!isNetworkConnectionRequired` 的日语 voice；无法离线时清楚标注联网语音或引导用户安装离线语音包。默认速度 0.8，可调整。整句使用 Android TTS，即时合成所选版本已确认的读音，缺少时传入日文原文。读音列表按用户选中的读音项播放；句内按当前版本的语境音播放，拗音的两个字共用一次组合发音，特殊符号不伪造独立发音。调用 QUEUE_FLUSH，UtteranceProgressListener 反馈开始/结束/失败；退出释放 TTS。Android 11+ 声明 TTS service intent 的 queries；INTERNET 权限用于 API；图片选择使用系统 URI 授权，不申请全盘访问。
+文本分析使用现有 JSON 协议。用户在设置中开启自动准备音频后，应用在句子保存后调用所选区域的 DashScope HTTP 语音接口，模型和音色独立配置。完整句子用原文合成，有明确注音的单词和单汉字用确认的假名合成。WorkManager 在联网时依次处理任务，Room v2 保存读音关联、资源状态、相对路径、时长、大小和校验值。应用校验下载的 PCM WAV 后原子移动到私有目录。播放只读取验证通过的本地音频，由 Android MediaPlayer 处理暂停、重播与倍速。图片选择继续使用系统 URI 授权。
 
 ## 8. 安全与本地数据
 

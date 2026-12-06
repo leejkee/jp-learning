@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -27,6 +28,13 @@ internal data class QwenProfile(
     val model: String = "qwen3-vl-flash",
     val configured: Boolean = false,
     val baseUrl: String = region.endpoint,
+    val speech: SpeechProfile = SpeechProfile(),
+)
+
+internal data class SpeechProfile(
+    val enabled: Boolean = false,
+    val model: String = "qwen3-tts-flash",
+    val voice: String = "Cherry",
 )
 
 internal class QwenAccess(val region: Region, val model: String, val key: String, val baseUrl: String = region.endpoint)
@@ -36,6 +44,9 @@ internal class QwenSettings(context: Context) {
     private val endpointKey = stringPreferencesKey("base_url")
     private val regionKey = stringPreferencesKey("region")
     private val modelKey = stringPreferencesKey("model")
+    private val speechEnabled = booleanPreferencesKey("speech_enabled")
+    private val speechModel = stringPreferencesKey("speech_model")
+    private val speechVoice = stringPreferencesKey("speech_voice")
     private val ciphertext = stringPreferencesKey("ciphertext")
     private val iv = stringPreferencesKey("iv")
     private val alias = "qwen-api-key-v1"
@@ -47,6 +58,8 @@ internal class QwenSettings(context: Context) {
             prefs[modelKey] ?: QwenProfile().model,
             prefs[ciphertext] != null,
             prefs[endpointKey] ?: (prefs[regionKey]?.let(Region::valueOf) ?: Region.MAINLAND).endpoint,
+            SpeechProfile(prefs[speechEnabled] ?: false, prefs[speechModel] ?: SpeechProfile().model,
+                prefs[speechVoice] ?: SpeechProfile().voice),
         )
     }
 
@@ -70,8 +83,12 @@ internal class QwenSettings(context: Context) {
             .apply { init(spec) }.generateKey()
     }
 
-    suspend fun save(region: Region, model: String, replacement: String?, baseUrl: String = region.endpoint) = withContext(Dispatchers.IO) {
+    suspend fun save(
+        region: Region, model: String, replacement: String?, baseUrl: String = region.endpoint,
+        speech: SpeechProfile? = null,
+    ) = withContext(Dispatchers.IO) {
         require(model.isNotBlank())
+        require(speech == null || (speech.model.isNotBlank() && speech.voice.isNotBlank()))
         store.edit { prefs ->
             if (replacement != null) {
                 require(replacement.isNotBlank())
@@ -86,6 +103,11 @@ internal class QwenSettings(context: Context) {
             prefs[endpointKey] = validatedEndpoint(baseUrl)
             prefs[regionKey] = region.name
             prefs[modelKey] = model.trim()
+            if (speech != null) {
+                prefs[speechEnabled] = speech.enabled
+                prefs[speechModel] = speech.model.trim()
+                prefs[speechVoice] = speech.voice.trim()
+            }
         }
         Unit
     }
