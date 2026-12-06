@@ -84,6 +84,8 @@ flowchart TD
 
 ### 4.1 Provider 配置
 
+配置入口、字段及测试/保存行为见[设置面板设计](docs/settings-ui.md)。测试读取当前草稿，业务请求读取最近保存的完整配置。
+
 默认示例为阿里云百炼中国内地的 OpenAI-compatible `https://dashscope.aliyuncs.com/compatible-mode/v1`，国际区域可另配置，API Key 与区域匹配。默认建议 `qwen3-vl-flash`（非思考模式），型号可配置；连接测试验证实际账户、区域和图像/JSON 能力，不将某型号的长期可用性视为保证。客户端只允许 HTTPS 受信任的官方区域端点（自定义代理暂不开放），不忽略 TLS 校验，不跨域自动转发 Authorization。
 
 `POST /chat/completions`，Authorization Bearer，非流式；请求 `response_format: {"type":"json_object"}`，system prompt 必须包含 JSON 字样。模型支持的非思考参数按官方文档及所选型号设置，不盲目发送不兼容字段。图片使用 MIME 正确的 Base64 data URI（image_url），文本作为独立内容项。
