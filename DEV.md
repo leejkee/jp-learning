@@ -229,24 +229,11 @@ Room v1。除使用自然键或幂等键的表外，主键用 Long 自增。时�
 
 仅受信任的版本 tag `v*` 触发，严格校验 SemVer/预发布格式及 tag 指向 main 可达提交；版本与 tag 一致，versionCode 严格递增（维护在仓库，人工 release review 检查）。Release workflow 需在受信任 main 中审核后打 tag。建议使用 release environment 隔离签名；可配置 required reviewers 时启用。禁止 PR / pull_request_target 读取签名 secrets。
 
-签名环境 secrets：`ANDROID_KEYSTORE_B64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`；可另配非秘密的签名证书 SHA-256 指纹作为校验基线。base64 是传输编码，不是加密。密钥解码至 runner 临时目录，限制权限，Gradle 从环境变量和临时路径读取；始终清理，不上传 keystore，不输出密钥。签名用同一长期证书，正式 APK 与调试 APK 可用不同 applicationIdSuffix 避免冲突。
+发布工作流在只读构建任务中校验标签、main 提交可达性、版本号递增和 APK 内的实际版本，再把 APK 交给 `release` 环境的发布任务。PR CI 也检查 release 变体的 Lint、JVM 测试和构建。
 
-发布 job 最小权限 `contents: write`（其余 job 只读）；使用内置 `GITHUB_TOKEN`，不额外申请长期 PAT。依赖的 Actions 优先锁定经审核 commit SHA。第三方 action 不接触密钥；签名 job 不运行不可信 PR 代码。
+发布任务只有 `contents: write` 权限，使用内置 `GITHUB_TOKEN`。签名密钥由仓库维护者配置在环境 secrets 中。签名步骤在 runner 临时目录解码 keystore，用 Android Build Tools 35.0.0 对齐、签名、校验证书指纹，并清理临时文件。APK 采用长期签名证书，调试包使用单独的 `.debug` 包名。签名证书指纹配置为环境变量 `ANDROID_SIGNING_CERT_SHA256`。
 
-```bash
-# 完成 SDK/JDK 配置及签名环境注入后
-./gradlew --no-daemon :app:lintRelease :app:testReleaseUnitTest :app:assembleRelease
-# 使用已锁定 build-tools 路径中的 apksigner
-apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
-# 验证证书指纹与基线一致后
-mkdir -p dist
-cp app/build/outputs/apk/release/app-release.apk "dist/japanese-learning-${GITHUB_REF_NAME}.apk"
-(cd dist && sha256sum *.apk > SHA256SUMS.txt)
-gh release create "$GITHUB_REF_NAME" dist/*.apk dist/SHA256SUMS.txt \
-  --verify-tag --generate-notes
-```
-
-上例是执行逻辑，不是可直接运行的完整 workflow；实际 release 实现需加上 tag/版本/证书校验、环境审批、预发布标签 `--prerelease` 分支、失败处理及 GH_TOKEN 注入。若同名 release 已存在，应报错，不自动 clobber。正式发布的资产是签名 universal APK、SHA256SUMS.txt 与 release notes；不发布未签名 APK 或用户资料。签名、版本、APK 校验均成功才创建 Release。
+签名及校验成功后，发布任务再次确认远程标签指向已构建的提交，并检查同名 Release。GitHub Release 包含签名 universal APK、SHA256SUMS.txt 和 release notes。具有 SemVer 预发布标识的版本以 prerelease 形式发布。环境配置和发布步骤见 [README.md](README.md#正式发布)。
 
 ### 9.5 手机验收流程
 
