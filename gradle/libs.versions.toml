@@ -6,6 +6,10 @@ activity = "1.10.0"
 junit = "4.13.2"
 runner = "1.6.2"
 
+room = "2.7.2"
+ksp = "2.0.21-1.0.28"
+coroutines = "1.8.1"
+
 [libraries]
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
@@ -14,7 +18,12 @@ compose-ui-test = { module = "androidx.compose.ui:ui-test-junit4" }
 junit = { module = "junit:junit", version.ref = "junit" }
 runner = { module = "androidx.test:runner", version.ref = "runner" }
 
+room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
+room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+
 [plugins]
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
