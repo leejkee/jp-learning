@@ -8,7 +8,7 @@
 设置                           关闭 ×
 Qwen 模型
 API 区域        [中国内地          ▾]
-接口地址        dashscope.aliyuncs.com
+文本 Base URL    dashscope.aliyuncs.com
                 /compatible-mode/v1
 API Key         [输入 API Key     显示]
 模型名称        [qwen3-vl-flash      ]
@@ -20,7 +20,7 @@ API Key         [输入 API Key     显示]
 
 | 控件 | 行为 |
 |---|---|
-| API 区域与地址 | 选择与账号和 Key 相符的百炼区域，从内置官方 HTTPS 地址列表映射到完整 Base URL，并在选择框下方只读显示。默认中国内地。实际请求在 Base URL 后追加 /chat/completions。 |
+| API 区域与地址 | 选择与账号和 Key 相符的百炼区域，从内置官方 HTTPS 地址列表映射到完整 Base URL，作为可编辑的文本 Base URL 初值。用户可填写本业务空间的官方 HTTPS 地址；测试、保存和后续请求均使用该输入。默认中国内地。实际请求在 Base URL 后追加 /chat/completions。 |
 | API Key | 首次为空。输入时遮蔽，可临时显示正在输入的值；再次打开面板时显示“已配置”和“更换”。只改模型名时沿用已存密钥。更换区域时提示核对该区域的 Key。 |
 | 模型名称 | 单行可编辑，预填项目建议值 qwen3-vl-flash，用户可按账号权限替换。去除首尾空白后须非空，保留大小写；此值原样写入请求体的 model 字段。 |
 | 测试连接 | 使用当前表单中的区域、密钥和模型。按钮旁提示测试会向百炼发送固定测试材料并可能计费。测试文本 JSON 和图像能力分别报告结果；跳过或尚未执行的项目显示“未测试”。测试不读取剪贴板、私人图片或学习记录。 |
