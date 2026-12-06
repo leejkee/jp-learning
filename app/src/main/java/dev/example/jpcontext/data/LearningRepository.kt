@@ -54,6 +54,7 @@ data class StudyExample(
     val matches: List<KanaOccurrence>,
 )
 
+@ConsistentCopyVisibility
 data class ReviewQuestion internal constructor(
     val attemptId: String,
     val kanaKey: String,
@@ -183,7 +184,7 @@ class LearningRepository private constructor(
                 for ((key, positions) in occurrences.groupBy { it.key }) {
                     if (key !in progress) continue
                     val choices = positions.mapNotNull { position ->
-                        contextualRomaji(position, occurrences, tokens, spans, definitions)?.let { position to it }
+                        contextualRomaji(position, occurrences, tokens, spans, definitions, entry.normalizedText == key)?.let { position to it }
                     }
                     val (position, expected) = choices.randomOrNull(random) ?: continue
                     val sampler = examples.getOrPut(key) { ExampleSampler(currentId = null, random = random) }
@@ -203,7 +204,7 @@ class LearningRepository private constructor(
         val result = if (answer == null) ReviewResult.REVEAL else {
             require(answer.isNotBlank())
             val independentWo = question.kanaKey in setOf("を", "ヲ") && question.expected == "o" &&
-                question.entry.text == question.kanaKey
+                question.entry.normalizedText == question.kanaKey
             if (independentWo && answer.trim().equals("wo", ignoreCase = true)) {
                 ReviewResult.CORRECT
             } else {
@@ -314,6 +315,7 @@ private fun contextualRomaji(
     tokens: List<EntryToken>,
     spans: List<PronunciationSpan>,
     definitions: Map<String, KanaDefinition>,
+    standalone: Boolean,
 ): String? {
     val definition = definitions[position.key] ?: return null
     if (definition.kind == KanaKind.CONTEXTUAL) return null
@@ -323,6 +325,7 @@ private fun contextualRomaji(
     }
     if (insideCombination) return null
     val readings = definition.readings.mapNotNull { it.romaji }.distinct()
+    if (standalone) return readings.firstOrNull()
     val span = spans.firstOrNull { it.startUtf16 == position.startUtf16 && it.endUtf16 == position.endUtf16 }
     if (span != null) return span.romaji.takeIf { it in readings }
     val token = tokens.firstOrNull { it.startUtf16 == position.startUtf16 && it.endUtf16 == position.endUtf16 }

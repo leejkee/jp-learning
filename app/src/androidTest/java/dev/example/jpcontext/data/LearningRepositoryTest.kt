@@ -66,6 +66,13 @@ class LearningRepositoryTest {
     }
 
     @Test
+    fun standaloneKanaUsesItsStandardReading() = runBlocking {
+        repository.saveImport("paste", SourceKind.PASTE, listOf(ImportCandidate(0, "は", AnalysisDraft("假名", "kana"))))
+        val question = repository.reviewQuestions().single()
+        assertEquals(ReviewResult.CORRECT, repository.submitReview(question, "ha").result)
+    }
+
+    @Test
     fun contextualReviewPinsThePositionAndKeepsHistoryAfterDeletion() = runBlocking {
         val analysis = AnalysisDraft(
             "花是红色的。", "The flower is red.",
