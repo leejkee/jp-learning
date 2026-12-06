@@ -90,7 +90,9 @@ flowchart TD
 
 初始 timeout：connect 15s、read/call 90s，输出 token 上限先设 4096 并针对实际材料调整。取消使用协程传播至 OkHttp Call。429/5xx 可用户手动重试；不自动重复计费请求；401/403 引导检查配置。`finish_reason` 异常/截断按失败处理。记录耗时、状态码、错误类别及可用 token 用量，不记录请求正文、认证头或原始响应（release）。
 
-### 4.2 分析结果 v3（设计示例）
+### 4.2 路由与完整分析字段
+
+粘贴及手动文本输入采用[Qwen 文本协议 v4](docs/qwen-text-protocol.md)，按候选的缺项组合任务。图片识别沿用下面的完整 v3 示例；两种响应按请求类型独立校验。v4 的句级分析复用下列分词字段。
 
 ```json
 {
@@ -119,11 +121,11 @@ flowchart TD
 
 契约：所有键固定，nullable 字段也必须出现。顶层 status = `ok` / `no_japanese` / `uncertain`；no_japanese 时 entries 为空，uncertain 允许返回待确认候选。entries 非空时每条 text、reading_kana、romaji、translation_zh、translation_en 非空；无法可靠分析的条目用 uncertainties 说明，不猜测，用户可跳过或重试。tokens 按原文顺序，surface 拼接必须严格等于 text（包括空格和标点）；separator 不生成词汇实体。pos 为 noun/verb/adjective/adverb/particle/auxiliary/other 或 null（separator）；origin 非必知，未知 null。语法可 null，uncertainties 为字符串数组。完整句罗马音保留词间空格，不要求机械拼接 token 罗马音完全相同。无日语材料不写库。人工修改中文释义不改变原文。
 
-补全请求携带待补字段清单，沿用完整 v3 响应结构。客户端校验候选身份、结构及分词覆盖，在确认保存时仅填入该版本仍为空且已请求的字段。例如只缺英文时，仅接受 translation_en，已有或人工修订的中文保持原值。请求期间原文或目标版本变更应丢弃旧结果。
+文本补全请求与响应严格遵守 v4 的缺项清单。客户端校验候选身份、结构及分词覆盖，在确认保存时仅填入该版本仍为空且已请求的字段。例如只缺英文时，仅接受 translation_en，已有或人工修订的中文保持原值。请求期间原文或目标版本变更应丢弃旧结果。
 
 每条 entry 的 kana_resources 是必填数组，仅包含所请求的缺失假名资源，命中时为空。元素包含 kana_key 及 readings 数组。每项含 romaji（无独立音时可为 null）和 usage_zh，分别描述读音及适用语境。客户端校验键属于原文及缺项清单、无重复，未解决项须提示；模型返回的候选须确认后才写入。
 
-System prompt 初稿（存入版本化 asset）：
+图片完整分析的 system prompt 初稿（存入版本化 asset）：
 
 ```text
 You are a Japanese text analysis service for beginner Chinese speakers.
@@ -150,7 +152,7 @@ Room v1；主键默认 Long 自增；时间使用 UTC epoch milliseconds。所�
 | 表 | 主要字段 / 约束 |
 |---|---|
 | entries | id, text, normalized_text, created_at, updated_at；事务内按导入事件 ID 和候选序号唯一登记已处理项；仅新的粘贴事件经确认可增加同文记录。不同记录按 ID 等概率参与抽样 |
-| entry_analysis_variants | id, entry_id FK, confirmed_at, reading_kana, romaji, translation_zh, translation_en, grammar_zh, analysis_model, schema_version；每次保存至少一个版本；默认按 confirmed_at、id 降序取首个 |
+| entry_analysis_variants | id, entry_id FK, confirmed_at, reading_kana 和 romaji 在仅有翻译时可空，translation_zh, translation_en, grammar_zh, analysis_model, schema_version；每次保存至少一个版本；默认按 confirmed_at、id 降序取首个 |
 | entry_sources | id, variant_id FK, kind(paste/manual/image), label, created_at；同一 entry 可有多个来源；重复来源不自动增加接触计数 |
 | words | id, surface, reading_kana, romaji, meaning_zh, pos, origin；UNIQUE(surface, reading_kana, meaning_zh)；同形异义保留 |
 | entry_tokens | variant_id FK, ordinal, word_id nullable FK, surface, reading_kana, romaji, meaning_zh, kind, start_utf16, end_utf16；PK(variant_id, ordinal)；偏移由程序按 surface 长度计算，非模型生成 |
@@ -183,7 +185,7 @@ Room v1；主键默认 Long 自增；时间使用 UTC epoch milliseconds。所�
 
 ## 7. TTS 与权限
 
-封装 `SpeechPlayer`，初始化异步完成后才允许播放。检查 `Locale.JAPAN`、语言数据状态及 voices，优先 `!isNetworkConnectionRequired` 的日语 voice；无法离线时清楚标注联网语音或引导用户安装离线语音包。默认速度 0.8，可调整。整句播放使用所选版本确认的日语读音。读音列表按用户选中的读音项播放；句内按当前版本的语境音播放，拗音的两个字共用一次组合发音，特殊符号不伪造独立发音。调用 QUEUE_FLUSH，UtteranceProgressListener 反馈开始/结束/失败；退出释放 TTS。Android 11+ 声明 TTS service intent 的 queries；INTERNET 权限用于 API；图片选择使用系统 URI 授权，不申请全盘访问。
+封装 `SpeechPlayer`，初始化异步完成后才允许播放。检查 `Locale.JAPAN`、语言数据状态及 voices，优先 `!isNetworkConnectionRequired` 的日语 voice；无法离线时清楚标注联网语音或引导用户安装离线语音包。默认速度 0.8，可调整。整句使用 Android TTS，即时合成所选版本已确认的读音，缺少时传入日文原文。读音列表按用户选中的读音项播放；句内按当前版本的语境音播放，拗音的两个字共用一次组合发音，特殊符号不伪造独立发音。调用 QUEUE_FLUSH，UtteranceProgressListener 反馈开始/结束/失败；退出释放 TTS。Android 11+ 声明 TTS service intent 的 queries；INTERNET 权限用于 API；图片选择使用系统 URI 授权，不申请全盘访问。
 
 ## 8. 安全与本地数据
 
