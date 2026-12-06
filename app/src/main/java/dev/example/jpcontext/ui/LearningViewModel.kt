@@ -211,7 +211,8 @@ internal class LearningViewModel(application: Application, private val qwen: Qwe
         if (busy || item !in preview) return
         val known = catalog.keys + item.newKana.map { it.key }
         val missing = KanaText.characters(item.text).map { it.key }.toSet() - known
-        val task = SentenceTask(item.text, item.analysis, missing, reading)
+        val base = item.analysis?.takeUnless { it.model == "mock" && !item.choices[item.choiceIndex].cached }
+        val task = SentenceTask(item.text, base, missing, reading)
         if (task.languages.isEmpty() && missing.isEmpty() && !reading) return
         requesting = true
         busy = true
@@ -250,7 +251,7 @@ internal class LearningViewModel(application: Application, private val qwen: Qwe
     fun setChosen(ordinal: Int, chosen: Boolean) = updateItem(ordinal) { it.copy(chosen = chosen) }
 
     fun canEditPreview(item: PreviewItem): Boolean =
-        source == SourceKind.PASTE || !item.choices[item.choiceIndex].cached
+        source == SourceKind.PASTE || (item.analysisSource == null && !item.choices[item.choiceIndex].cached)
 
     fun editPreviewTranslation(ordinal: Int, zh: String, en: String) = updateItem(ordinal) { item ->
         item.copy(analysis = item.analysis?.copy(translationZh = zh, translationEn = en))

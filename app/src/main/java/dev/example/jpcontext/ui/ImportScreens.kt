@@ -129,7 +129,7 @@ private fun PreviewCard(item: PreviewItem, model: LearningViewModel) {
                 SupportingText(listOfNotNull(word.surface, word.readingKana, word.meaningZh).distinct().joinToString(" · "))
             }
         }
-        if (analysis?.romaji == null) {
+        if (analysis?.romaji == null || (analysis.model == "mock" && !item.choices[item.choiceIndex].cached)) {
             OutlinedButton(enabled = !model.busy, onClick = { confirm = true }) { Text("用 Qwen 分析句子读音") }
         }
         item.newKana.forEach { kana ->

@@ -24,7 +24,8 @@ class QwenClientTest {
         } }
     }.toString()
     private val config = QwenAccess(Region.MAINLAND, "example-model", "test-only")
-    private fun client(server: MockWebServer) = QwenClient(OkHttpClient.Builder()
+    private fun client(server: MockWebServer, timeoutMs: Long = 5000) = QwenClient(OkHttpClient.Builder()
+        .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
         .addInterceptor { chain ->
             val req = chain.request()
             assertEquals(Region.MAINLAND.endpoint + "/chat/completions", req.url.toString())
@@ -66,12 +67,22 @@ class QwenClientTest {
 
     @Test fun reportsHttpErrorsWithoutEchoingBodyOrRetrying() = runBlocking {
         MockWebServer().use { server ->
-            for (code in listOf(401, 429, 500)) {
-                server.enqueue(MockResponse().setResponseCode(code).setBody("private body"))
+            for (code in listOf(401, 429, 500, 503)) {
+                server.enqueue(MockResponse().setResponseCode(code).setHeader("Retry-After", "0").setBody("private body"))
                 val error = runCatching { client(server).analyze(config, task) }.exceptionOrNull()
                 assertTrue(error is QwenFailure && !error.message.orEmpty().contains("private body"))
             }
-            assertEquals(3, server.requestCount)
+            assertEquals(4, server.requestCount)
+        }
+    }
+
+    @Test fun rejectsTruncatedCompletionAndTimesOutWithoutReplaying() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(reply(payload(item)).replace("stop", "length")))
+            assertTrue(runCatching { client(server).analyze(config, task) }.exceptionOrNull() is QwenFailure)
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            assertTrue(runCatching { client(server, 300).analyze(config, task) }.exceptionOrNull() is QwenFailure)
+            assertEquals(2, server.requestCount)
         }
     }
 

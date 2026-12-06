@@ -14,7 +14,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 
 internal class QwenFailure(message: String) : Exception(message)
 
@@ -52,6 +52,23 @@ private fun JsonObject.keysExactly(vararg names: String) = require(keys == names
 private fun JsonObject.string(name: String): String =
     getValue(name).jsonPrimitive.let { require(it.isString && it.content.isNotBlank()); it.content }
 private fun JsonObject.optional(name: String) = if (getValue(name) == JsonNull) null else string(name)
+
+private fun validateWordReading(surface: String, reading: String, roman: String, pos: String) {
+    val units = KanaText.characters(surface)
+    if (units.isEmpty() || units.joinToString("") { surface.substring(it.startUtf16, it.endUtf16) } != surface) return
+    fun folded(text: String) = KanaText.characters(text).joinToString("") {
+        it.key.map { ch -> if (ch in 'ァ'..'ヶ') ch - 0x60 else ch }.joinToString("")
+    }
+    val original = folded(surface)
+    val particleSound = if (pos == "particle") mapOf("は" to "わ", "へ" to "え", "を" to "お")[original] else null
+    require(KanaText.characters(reading).sumOf { it.endUtf16 - it.startUtf16 } == reading.length)
+    require(folded(reading) == original || (particleSound != null && folded(reading) == particleSound))
+    KanaCatalog.definitions[units.joinToString("") { it.key }]?.let { definition ->
+        val valid = definition.readings.mapNotNull { it.romaji }.toMutableSet()
+        if (original == "を") valid.add("wo")
+        if (valid.isNotEmpty()) require(roman.lowercase() in valid)
+    }
+}
 
 internal fun decodeSentence(raw: String, task: SentenceTask, model: String): SentenceResult {
     val root = Json.parseToJsonElement(raw).jsonObject
@@ -107,6 +124,7 @@ internal fun decodeSentence(raw: String, task: SentenceTask, model: String): Sen
             "word" -> {
                 val pos = t.string("pos")
                 require(pos in setOf("noun","verb","adjective","adverb","particle","auxiliary","other"))
+                validateWordReading(surface.content, t.string("reading_kana"), t.string("romaji"), pos)
                 TokenDraft(surface.content, TokenKind.WORD, t.string("reading_kana"), t.string("romaji"), t.string("meaning_zh"), pos, t.optional("origin"))
             }
             "separator" -> {
@@ -144,9 +162,17 @@ internal class QwenClient(private val client: OkHttpClient = sharedClient) {
                 addJsonObject { put("role", "user"); put("content", content.toString()) }
             }
         }
+        // A provider retry can incur a second charge, including a 503 with Retry-After: 0.
+        val contentBytes = body.toString().encodeToByteArray()
+        val once = object : RequestBody() {
+            override fun contentType() = "application/json".toMediaType()
+            override fun contentLength() = contentBytes.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.write(contentBytes) }
+        }
         val request = Request.Builder().url(access.region.endpoint + "/chat/completions")
             .header("Authorization", "Bearer " + access.key)
-            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            .post(once).build()
         return suspendCancellableCoroutine { continuation ->
             val call = client.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
