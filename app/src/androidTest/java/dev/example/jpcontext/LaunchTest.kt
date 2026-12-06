@@ -27,12 +27,12 @@ class LaunchTest {
     fun settingsCanSaveOfflineAndDiscardAModelChange() {
         screen.waitForText("导入日文")
         screen.onNodeWithContentDescription("打开设置").performClick()
-        screen.waitForText("模型名称")
+        screen.waitForText("文本模型名称")
         if (screen.onAllNodesWithText("更换密钥").fetchSemanticsNodes().isNotEmpty()) {
             screen.onNodeWithText("更换密钥").performClick()
         }
         screen.onNodeWithText("API Key").performTextReplacement("instrumentation-only-placeholder")
-        screen.onNodeWithText("模型名称").performTextReplacement("sample-model")
+        screen.onNodeWithText("文本模型名称").performTextReplacement("sample-model")
         screen.onNodeWithText("保存配置").performScrollTo().performClick()
         screen.waitUntil(10_000) { screen.onAllNodesWithText("Qwen 设置").fetchSemanticsNodes().isEmpty() }
         screen.onNodeWithContentDescription("打开设置").performClick()
