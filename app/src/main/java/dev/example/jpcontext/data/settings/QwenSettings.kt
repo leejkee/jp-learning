@@ -28,6 +28,8 @@ internal data class QwenProfile(
     val configured: Boolean = false,
 )
 
+internal class QwenAccess(val region: Region, val model: String, val key: String)
+
 internal class QwenSettings(context: Context) {
     private val store = context.applicationContext.qwenPreferences
     private val regionKey = stringPreferencesKey("region")
@@ -44,6 +46,13 @@ internal class QwenSettings(context: Context) {
             prefs[ciphertext] != null,
         )
     }
+
+    suspend fun access(region: Region? = null, model: String? = null, draftKey: String? = null): QwenAccess =
+        withContext(Dispatchers.IO) {
+            val prefs = store.data.first()
+            val key = draftKey ?: decrypt(requireNotNull(prefs[ciphertext]), requireNotNull(prefs[iv])).decodeToString()
+            QwenAccess(region ?: Region.valueOf(requireNotNull(prefs[regionKey])), (model ?: requireNotNull(prefs[modelKey])).trim(), key.trim())
+        }
 
     private fun existingKey(): SecretKey? =
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(alias, null) as SecretKey?

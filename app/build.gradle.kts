@@ -40,6 +40,9 @@ ksp {
 
 dependencies {
     implementation(libs.room.runtime)
+    implementation(libs.okhttp)
+    implementation(libs.serialization.json)
+    testImplementation(libs.mockwebserver)
     implementation(libs.datastore.preferences)
     implementation(libs.lifecycle.viewmodel)
     implementation(libs.coroutines.core)

@@ -27,6 +27,9 @@ import dev.example.jpcontext.domain.MockTextAnalyzer
 import dev.example.jpcontext.domain.ReviewResult
 import dev.example.jpcontext.domain.splitJapaneseSentences
 import dev.example.jpcontext.domain.toDraft
+import dev.example.jpcontext.data.remote.*
+import dev.example.jpcontext.data.settings.QwenSettings
+import kotlinx.coroutines.Job
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -34,7 +37,7 @@ import kotlinx.coroutines.launch
 internal enum class Screen { IMPORT, LIBRARY, KANA, REVIEW, STUDY, DETAIL }
 internal enum class Translation(val label: String) { HIDDEN("隐藏"), CHINESE("中文"), ENGLISH("英文") }
 
-internal data class PreviewChoice(val label: String, val draft: AnalysisDraft, val cached: Boolean = false)
+internal data class PreviewChoice(val label: String, val draft: AnalysisDraft, val cached: Boolean = false, val origin: Pair<Long, Long>? = null)
 internal data class PreviewItem(
     val ordinal: Int,
     val text: String,
@@ -42,6 +45,8 @@ internal data class PreviewItem(
     val choiceIndex: Int = 0,
     val chosen: Boolean = choices.isNotEmpty(),
     val analysis: AnalysisDraft? = choices.firstOrNull()?.draft,
+    val newKana: List<KanaDefinition> = emptyList(),
+    val analysisSource: Pair<Long, Long>? = null,
 )
 
 internal data class StudyCard(
@@ -61,7 +66,9 @@ internal data class ReviewSession(
     val question get() = questions.getOrNull(index)
 }
 
-internal class LearningViewModel(application: Application) : AndroidViewModel(application) {
+internal class LearningViewModel(application: Application, private val qwen: QwenClient) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, QwenClient())
+
     private val database = LearningDatabase.open(application)
     private lateinit var repository: LearningRepository
     private var importId = newImportId()
@@ -189,9 +196,52 @@ internal class LearningViewModel(application: Application) : AndroidViewModel(ap
             repository.detail(entry.id)?.variants.orEmpty().mapIndexed { index, variant ->
                 val analysis = variant.toDraft(KanaText.occurrences(entry.text, catalog))
                 val draft = if (entry.text == text) analysis else analysis.copy(tokens = emptyList(), pronunciations = emptyList())
-                PreviewChoice("本地记录 ${entry.id} · 版本 ${index + 1}", draft, cached = true)
+                PreviewChoice("本地记录 ${entry.id} · 版本 ${index + 1}", draft, cached = true, origin = if (entry.text == text) entry.id to variant.version.id else null)
             }
         }
+
+    private val settings = QwenSettings(application)
+    private var request: Job? = null
+    var requesting by mutableStateOf(false)
+        private set
+
+    fun cancelRequest() { request?.cancel() }
+
+    fun requestSentence(item: PreviewItem, reading: Boolean) {
+        if (busy || item !in preview) return
+        val known = catalog.keys + item.newKana.map { it.key }
+        val missing = KanaText.characters(item.text).map { it.key }.toSet() - known
+        val task = SentenceTask(item.text, item.analysis, missing, reading)
+        if (task.languages.isEmpty() && missing.isEmpty() && !reading) return
+        requesting = true
+        busy = true
+        notice = null
+        request = viewModelScope.launch {
+            try {
+                val access = try {
+                    settings.access()
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { throw QwenFailure("请打开左上角设置，配置有效的 Qwen 密钥与模型后重试。") }
+                val result = qwen.analyze(access, task)
+                val origin = item.analysisSource ?: item.choices.getOrNull(item.choiceIndex)?.origin
+                val choice = PreviewChoice("Qwen · " + access.model, result.analysis)
+                preview = preview.map {
+                    if (it != item) it else it.copy(choices = listOf(choice), choiceIndex = 0, analysis = result.analysis,
+                        chosen = true, newKana = item.newKana + result.kana, analysisSource = origin)
+                }
+            } catch (e: CancellationException) {
+                notice = "请求已取消。"
+                throw e
+            } catch (e: QwenFailure) {
+                notice = e.message
+            } catch (_: Exception) {
+                notice = "请求失败，请检查配置后重试。"
+            } finally {
+                requesting = false
+                busy = false
+            }
+        }
+    }
 
     fun chooseAnalysis(ordinal: Int, index: Int) = updateItem(ordinal) { item ->
         item.copy(choiceIndex = index, analysis = item.choices[index].draft, chosen = true)
@@ -217,8 +267,9 @@ internal class LearningViewModel(application: Application) : AndroidViewModel(ap
             return
         }
         work("未能保存，所选句子仍在预览中。") {
-            val candidates = selected.map { ImportCandidate(it.ordinal, it.text, requireNotNull(it.analysis)) }
+            val candidates = selected.map { ImportCandidate(it.ordinal, it.text, requireNotNull(it.analysis), newKana = it.newKana, analysisSource = it.analysisSource) }
             repository.saveImport(importId, source, candidates)
+            catalog = repository.catalog()
             loadProgress()
             query = ""
             loadEntries(reset = true)

@@ -13,6 +13,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import dev.example.jpcontext.data.remote.QwenClient
+import dev.example.jpcontext.data.remote.QwenFailure
+import dev.example.jpcontext.data.remote.SentenceTask
+import kotlinx.coroutines.Job
 import dev.example.jpcontext.BuildConfig
 import dev.example.jpcontext.data.settings.QwenProfile
 import dev.example.jpcontext.data.settings.QwenSettings
@@ -94,6 +98,8 @@ private fun SettingsForm(
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
+    var testJob by remember { mutableStateOf<Job?>(null) }
+    var testResult by remember(region, model, secret, replace) { mutableStateOf<String?>(null) }
     LaunchedEffect(attempt) {
         error = null
         try {
@@ -124,24 +130,24 @@ private fun SettingsForm(
         Text("API 区域")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Region.entries.forEach {
-                FilterChip(selected = region == it, onClick = { region = it }, label = { Text(it.label) }, enabled = !saving)
+                FilterChip(selected = region == it, onClick = { region = it }, label = { Text(it.label) }, enabled = testJob == null && !saving)
             }
         }
         SupportingText(region.endpoint)
         if (region != profile.region) SupportingText("请核对 API Key 是否属于所选区域。")
         if (replace) {
             OutlinedTextField(
-                secret, { secret = it }, label = { Text("API Key") }, singleLine = true, enabled = !saving,
+                secret, { secret = it }, label = { Text("API Key") }, singleLine = true, enabled = testJob == null && !saving,
                 visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
                 trailingIcon = { TextButton(onClick = { reveal = !reveal }) { Text(if (reveal) "隐藏" else "显示") } },
             )
         } else {
             Text("API Key 已配置")
-            TextButton(onClick = { replace = true }, enabled = !saving) { Text("更换密钥") }
+            TextButton(onClick = { replace = true }, enabled = testJob == null && !saving) { Text("更换密钥") }
         }
-        OutlinedTextField(model, { model = it }, label = { Text("模型名称") }, singleLine = true, enabled = !saving)
-        Button(enabled = !saving && model.isNotBlank() && (!replace || secret.isNotBlank()), onClick = {
+        OutlinedTextField(model, { model = it }, label = { Text("模型名称") }, singleLine = true, enabled = testJob == null && !saving)
+        Button(enabled = testJob == null && !saving && model.isNotBlank() && (!replace || secret.isNotBlank()), onClick = {
             saving = true
             onSaving(true)
             scope.launch {
@@ -153,6 +159,24 @@ private fun SettingsForm(
                 finally { saving = false; onSaving(false) }
             }
         }) { Text(if (saving) "保存中…" else "保存配置") }
+        SupportingText("连接测试将发送固定日文「ねこ」，可能产生费用。")
+        TextButton(enabled = !saving && model.isNotBlank() && (!replace || secret.isNotBlank()), onClick = {
+            if (testJob != null) {
+                testJob?.cancel()
+            } else {
+                testJob = scope.launch {
+                    try {
+                        val access = settings.access(region, model, secret.takeIf { replace })
+                        QwenClient().analyze(access, SentenceTask("ねこ", null, emptySet(), false))
+                        testResult = "文本 JSON 测试通过"
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: QwenFailure) { testResult = e.message }
+                    catch (_: Exception) { testResult = "请检查模型、区域并重新输入密钥。" }
+                    finally { testJob = null }
+                }
+            }
+        }) { Text(if (testJob == null) "测试连接" else "取消连接测试") }
+        SupportingText((testResult ?: "文本未测试") + " · 图像未测试")
         SupportingText("学习记录保存在本机。清除应用数据或卸载会移除记录和配置。")
         SupportingText("版本 ${BuildConfig.VERSION_NAME}")
     }
