@@ -1,0 +1,159 @@
+package dev.example.jpcontext.ui
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import dev.example.jpcontext.BuildConfig
+import dev.example.jpcontext.data.settings.QwenProfile
+import dev.example.jpcontext.data.settings.QwenSettings
+import dev.example.jpcontext.data.settings.Region
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun SettingsDrawer(content: @Composable (() -> Unit) -> Unit) {
+    val context = LocalContext.current
+    val settings = remember { QwenSettings(context) }
+    val scope = rememberCoroutineScope()
+    var active by rememberSaveable { mutableStateOf(false) }
+    var dirty by remember { mutableStateOf(false) }
+    var discard by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    val drawer = rememberDrawerState(DrawerValue.Closed) { target ->
+        when {
+            target != DrawerValue.Closed -> true
+            saving -> false
+            dirty -> { discard = true; false }
+            else -> true
+        }
+    }
+    fun close() {
+        if (saving) return
+        if (dirty) discard = true else scope.launch { drawer.close(); active = false }
+    }
+    val open = {
+        active = true
+        scope.launch { drawer.open() }
+        Unit
+    }
+    LaunchedEffect(drawer) {
+        var wasOpen = drawer.isOpen
+        snapshotFlow { drawer.currentValue }.collect { value ->
+            if (wasOpen && value == DrawerValue.Closed) active = false
+            wasOpen = value == DrawerValue.Open
+        }
+    }
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        gesturesEnabled = active && !saving,
+        drawerContent = {
+            ModalDrawerSheet {
+                if (active) SettingsForm(settings, { dirty = it }, { saving = it }, ::close) {
+                    dirty = false
+                    saving = false
+                    close()
+                    Toast.makeText(context, "配置已保存", Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
+    ) { content(open) }
+    BackHandler(active) { close() }
+    if (discard) AlertDialog(
+        onDismissRequest = { discard = false },
+        title = { Text("放弃未保存的修改？") },
+        confirmButton = { TextButton(onClick = { discard = false; dirty = false; close() }) { Text("放弃修改") } },
+        dismissButton = { TextButton(onClick = { discard = false }) { Text("继续编辑") } },
+    )
+}
+
+@Composable
+private fun SettingsForm(
+    settings: QwenSettings,
+    onDirty: (Boolean) -> Unit,
+    onSaving: (Boolean) -> Unit,
+    close: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var original by remember { mutableStateOf<QwenProfile?>(null) }
+    var region by remember { mutableStateOf(Region.MAINLAND) }
+    var model by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
+    var replace by remember { mutableStateOf(false) }
+    var reveal by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(attempt) {
+        error = null
+        try {
+            val stored = settings.profile()
+            original = stored
+            region = stored.region
+            model = stored.model
+            replace = !stored.configured
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { error = "无法读取设置，请重试。" }
+    }
+    val dirty = original?.let { it.region != region || it.model != model || secret.isNotEmpty() } == true
+    LaunchedEffect(dirty) { onDirty(dirty) }
+    Column(
+        Modifier.fillMaxHeight().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            SectionTitle("Qwen 设置")
+            TextButton(onClick = close, enabled = !saving) { Text("关闭") }
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        val profile = original
+        if (profile == null) {
+            if (error == null) CircularProgressIndicator() else Button(onClick = { attempt++ }) { Text("重试") }
+            return@Column
+        }
+        Text("API 区域")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Region.entries.forEach {
+                FilterChip(selected = region == it, onClick = { region = it }, label = { Text(it.label) }, enabled = !saving)
+            }
+        }
+        SupportingText(region.endpoint)
+        if (region != profile.region) SupportingText("请核对 API Key 是否属于所选区域。")
+        if (replace) {
+            OutlinedTextField(
+                secret, { secret = it }, label = { Text("API Key") }, singleLine = true, enabled = !saving,
+                visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+                trailingIcon = { TextButton(onClick = { reveal = !reveal }) { Text(if (reveal) "隐藏" else "显示") } },
+            )
+        } else {
+            Text("API Key 已配置")
+            TextButton(onClick = { replace = true }, enabled = !saving) { Text("更换密钥") }
+        }
+        OutlinedTextField(model, { model = it }, label = { Text("模型名称") }, singleLine = true, enabled = !saving)
+        Button(enabled = !saving && model.isNotBlank() && (!replace || secret.isNotBlank()), onClick = {
+            saving = true
+            onSaving(true)
+            scope.launch {
+                try {
+                    settings.save(region, model, secret.takeIf { replace })
+                    onSaved()
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { error = "保存失败，请重新输入密钥并重试。" }
+                finally { saving = false; onSaving(false) }
+            }
+        }) { Text(if (saving) "保存中…" else "保存配置") }
+        SupportingText("学习记录保存在本机。清除应用数据或卸载会移除记录和配置。")
+        SupportingText("版本 ${BuildConfig.VERSION_NAME}")
+    }
+}

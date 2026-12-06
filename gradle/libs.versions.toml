@@ -12,6 +12,7 @@ coroutines = "1.8.1"
 lifecycle = "2.8.3"
 
 [libraries]
+datastore-preferences = { module = "androidx.datastore:datastore-preferences", version = "1.1.1" }
 lifecycle-viewmodel = { module = "androidx.lifecycle:lifecycle-viewmodel", version.ref = "lifecycle" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }

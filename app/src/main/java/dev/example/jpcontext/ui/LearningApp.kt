@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
@@ -66,7 +67,6 @@ private val LearningColors = lightColorScheme(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LearningApp(model: LearningViewModel) {
-    val context = LocalContext.current
     val title = when (model.screen) {
         Screen.IMPORT -> stringResource(R.string.app_name)
         Screen.LIBRARY -> "知识库"
@@ -79,55 +79,67 @@ internal fun LearningApp(model: LearningViewModel) {
         if (!model.busy) model.back()
     }
     MaterialTheme(colorScheme = LearningColors) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            contentWindowInsets = WindowInsets.safeDrawing,
-            topBar = {
-                Column {
-                    TopAppBar(
-                        title = { Text(title) },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                        navigationIcon = {
+        SettingsDrawer { openSettings -> LearningLayout(model, title, openSettings) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LearningLayout(model: LearningViewModel, title: String, openSettings: () -> Unit) {
+    val context = LocalContext.current
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = { Text(title) },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                    navigationIcon = {
+                        Row {
+                            IconButton(onClick = openSettings) {
+                                Icon(Icons.Filled.Menu, contentDescription = "打开设置")
+                            }
                             if (model.screen == Screen.STUDY || model.screen == Screen.DETAIL) {
                                 IconButton(onClick = model::back, enabled = !model.busy) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                                 }
                             }
-                        },
-                    )
-                    if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
+                    },
+                )
+                if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        },
+        bottomBar = { LearningNavigation(model) },
+    ) { insets ->
+        Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
+            model.notice?.let {
+                Card(
+                    modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                ) {
+                    Text(it, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
                 }
-            },
-            bottomBar = { LearningNavigation(model) },
-        ) { insets ->
-            Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
-                model.notice?.let {
-                    Card(
-                        modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                    ) {
-                        Text(it, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (!model.initialized) {
+                if (!model.busy) {
+                    Box(Modifier.padding(20.dp)) {
+                        Button(onClick = model::initialize) { Text("重试") }
                     }
                 }
-                if (!model.initialized) {
-                    if (!model.busy) {
-                        Box(Modifier.padding(20.dp)) {
-                            Button(onClick = model::initialize) { Text("重试") }
+            } else {
+                key(model.screen) {
+                    when (model.screen) {
+                        Screen.IMPORT -> ImportScreen(model) {
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            model.paste(clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString())
                         }
-                    }
-                } else {
-                    key(model.screen) {
-                        when (model.screen) {
-                            Screen.IMPORT -> ImportScreen(model) {
-                                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                model.paste(clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString())
-                            }
-                            Screen.LIBRARY -> LibraryScreen(model)
-                            Screen.KANA -> KanaGridScreen(model)
-                            Screen.REVIEW -> ReviewScreen(model)
-                            Screen.STUDY -> StudyScreen(model)
-                            Screen.DETAIL -> EntryDetailScreen(model)
-                        }
+                        Screen.LIBRARY -> LibraryScreen(model)
+                        Screen.KANA -> KanaGridScreen(model)
+                        Screen.REVIEW -> ReviewScreen(model)
+                        Screen.STUDY -> StudyScreen(model)
+                        Screen.DETAIL -> EntryDetailScreen(model)
                     }
                 }
             }
