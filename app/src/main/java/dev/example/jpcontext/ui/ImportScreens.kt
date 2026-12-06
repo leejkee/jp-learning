@@ -104,6 +104,7 @@ private fun PreviewCard(item: PreviewItem, model: LearningViewModel) {
             )
             Text(item.text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         }
+        SentenceSpeechButton(item.text, analysis?.readingKana)
         if (analysis == null) {
             TextButton(onClick = { confirm = false }, enabled = !model.busy) { Text("用 Qwen 翻译") }
         } else {
@@ -179,6 +180,7 @@ internal fun EntryDetailScreen(model: LearningViewModel) {
     Page {
         SectionCard {
             Text(detail.entry.text, style = MaterialTheme.typography.headlineMedium)
+            SentenceSpeechButton(detail.entry.text, current.readingKana)
             current.readingKana?.let { Text(it) }
             current.romaji?.let { SupportingText(it) }
             if (detail.variants.size > 1) {

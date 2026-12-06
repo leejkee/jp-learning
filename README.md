@@ -49,6 +49,6 @@ JVM 测试覆盖假名、抽样、复习与固定样例；API 35 模拟器运行
 2. 粘贴未收录的日文，例如「雨の日は図書館で本を読みます。」。点「分析并预览」先查本地，再在该句下点「用 Qwen 分析句子读音」，核对原文并点「确认发送」。仅需翻译时可选「用 Qwen 翻译」。
 3. 核对整句假名、罗马音、中英译文和逐词读法，勾选并保存。进入知识库后可离线查看。请求失败可手动重试或检查配置；每次重试可能再次计费。
 
-此阶段的读句结果为文字注音。整句语音播放使用 Android TTS，安排在 M4。
+在预览、知识库详情和假名例句中点「朗读整句」，使用 Android 系统日语离线音色。缺少音色时请安装日语离线语音包。SentenceSpeech 接口可扩展为具有独立音色与风格配置的模型提供方。
 
 文本 Base URL 可直接从百炼工作空间复制。北京示例为 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`，请替换工作空间 ID。旧配置沿用已选区域。文本模型需支持对话和 JSON 输出。qwen3-tts-flash 输出音频，使用独立的 DashScope 语音接口。[百炼 Base URL 总览](https://help.aliyun.com/zh/model-studio/base-url) · [Qwen-TTS HTTP API](https://help.aliyun.com/zh/model-studio/qwen-tts-api)
