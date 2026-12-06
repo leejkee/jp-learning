@@ -132,6 +132,7 @@ internal fun StudyScreen(model: LearningViewModel) {
             card.deleted -> SupportingText("例句已删除。点击刷新重新查找。")
             example == null -> SupportingText("还没有包含这个假名的例句。")
             else -> SectionCard {
+                SentenceSpeechButton(example.entry.text, example.version.readingKana)
                 Text(coloredExample(example.entry.text, example.matches), style = MaterialTheme.typography.headlineSmall)
                 SupportingText("浅蓝：平假名　浅紫：片假名　浅金：汉字")
                 if (card.showReading) Text(example.version.romaji ?: "读音待补全")

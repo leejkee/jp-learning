@@ -7,6 +7,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import org.junit.Rule
@@ -19,6 +21,30 @@ class LaunchTest {
     fun homeShowsTheImportFlow() {
         screen.waitForText("导入日文")
         screen.onNodeWithTag("japanese-input").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsCanSaveOfflineAndDiscardAModelChange() {
+        screen.waitForText("导入日文")
+        screen.onNodeWithContentDescription("打开设置").performClick()
+        screen.waitForText("模型名称")
+        if (screen.onAllNodesWithText("更换密钥").fetchSemanticsNodes().isNotEmpty()) {
+            screen.onNodeWithText("更换密钥").performClick()
+        }
+        screen.onNodeWithText("API Key").performTextReplacement("instrumentation-only-placeholder")
+        screen.onNodeWithText("模型名称").performTextReplacement("sample-model")
+        screen.onNodeWithText("保存配置").performScrollTo().performClick()
+        screen.waitUntil(10_000) { screen.onAllNodesWithText("Qwen 设置").fetchSemanticsNodes().isEmpty() }
+        screen.onNodeWithContentDescription("打开设置").performClick()
+        screen.waitForText("API Key 已配置")
+        screen.onNodeWithText("sample-model").performTextReplacement("discard-me")
+        screen.onNodeWithText("关闭").performScrollTo().performClick()
+        screen.onNodeWithText("放弃修改").performClick()
+        screen.waitUntil(10_000) { screen.onAllNodesWithText("Qwen 设置").fetchSemanticsNodes().isEmpty() }
+        screen.activityRule.scenario.recreate()
+        screen.onNodeWithContentDescription("打开设置").performClick()
+        screen.waitForText("sample-model")
+        screen.onNodeWithText("API Key 已配置").assertExists()
     }
 
     @Test

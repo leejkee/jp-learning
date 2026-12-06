@@ -46,6 +46,7 @@ data class ImportCandidate(
     val analysis: AnalysisDraft,
     val sourceLabel: String? = null,
     val newKana: List<KanaDefinition> = emptyList(),
+    val analysisSource: Pair<Long, Long>? = null,
 )
 
 data class StudyExample(
@@ -87,9 +88,13 @@ class LearningRepository private constructor(
                 return@map receipt.entryId?.let { dao.entry(it)?.id }
             }
 
+            candidate.analysisSource?.let { (entryId, versionId) ->
+                require(dao.latestVersion(entryId)?.id == versionId)
+                require(dao.entry(entryId)?.text == candidate.text)
+            }
             val normalized = normalizeEntryText(candidate.text)
             require(normalized.isNotEmpty())
-            val reused = if (kind == SourceKind.PASTE) null else dao.latestMatch(normalized)
+            val reused = if (kind == SourceKind.PASTE) null else candidate.analysisSource?.first?.let(dao::entry) ?: dao.latestMatch(normalized)
             val id = reused?.id ?: dao.insertEntry(
                 Entry(text = candidate.text, normalizedText = normalized, createdAt = now, updatedAt = now),
             )
@@ -112,6 +117,10 @@ class LearningRepository private constructor(
                     dao.putProgress(previous.copy(exposureCount = previous.exposureCount + 1))
                 }
             } else {
+                val current = requireNotNull(dao.latestVersion(id))
+                if (candidate.analysisSource != null && current.romaji == null && candidate.analysis.romaji != null) {
+                    revise(id, current.id, candidate.analysis.copy(translationZh = current.translationZh, translationEn = current.translationEn))
+                }
                 val version = requireNotNull(dao.latestVersion(id))
                 if (dao.sources(version.id).none { it.kind == kind && it.label == candidate.sourceLabel }) {
                     dao.insertSource(EntrySource(variantId = version.id, kind = kind, label = candidate.sourceLabel, createdAt = now))

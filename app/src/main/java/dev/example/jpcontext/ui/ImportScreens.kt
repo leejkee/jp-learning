@@ -43,7 +43,7 @@ internal fun ImportScreen(model: LearningViewModel, paste: () -> Unit) {
     Page {
         ProgressLine(model)
         SectionTitle("导入日文")
-        SupportingText("本版本使用离线样例分析。选择样例，或粘贴知识库内已保存的句子。")
+        SupportingText("粘贴日文后先查本地资料。在句子预览中可选择让 Qwen 翻译或分析读音。")
         OutlinedTextField(
             value = model.text,
             onValueChange = model::editText,
@@ -57,6 +57,7 @@ internal fun ImportScreen(model: LearningViewModel, paste: () -> Unit) {
             OutlinedButton(onClick = { focus.clearFocus(); paste() }, enabled = !model.busy) { Text("粘贴日文") }
             Button(onClick = { focus.clearFocus(); model.analyze() }, enabled = !model.busy) { Text("分析并预览") }
         }
+        if (model.requesting) OutlinedButton(onClick = model::cancelRequest) { Text("取消请求") }
         if (model.preview.isEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("カノン / カメラ", "ねこです。", "はなは赤い。").zip(MockTextAnalyzer.sampleInputs).forEach { (label, sample) ->
@@ -85,6 +86,14 @@ internal fun ImportScreen(model: LearningViewModel, paste: () -> Unit) {
 @Composable
 private fun PreviewCard(item: PreviewItem, model: LearningViewModel) {
     val analysis = item.analysis
+    var confirm by rememberSaveable(item.text) { mutableStateOf<Boolean?>(null) }
+    confirm?.let { reading ->
+        AlertDialog(onDismissRequest = { confirm = null }, title = { Text("发送给 Qwen？") },
+            text = { Text("将发送以下原文至已配置的百炼模型，可能产生费用。" +
+                (if (reading) "请求句中读音、分词及缺少的译文或假名资料。" else "请求缺少的译文或假名资料。") + "\n\n" + item.text) },
+            confirmButton = { TextButton(onClick = { confirm = null; model.requestSentence(item, reading) }) { Text("确认发送") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("返回") } })
+    }
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(
@@ -95,8 +104,9 @@ private fun PreviewCard(item: PreviewItem, model: LearningViewModel) {
             )
             Text(item.text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         }
+        SentenceSpeechButton(item.text, analysis?.readingKana)
         if (analysis == null) {
-            SupportingText("本地没有这句的分析。请修改原文，或选择一个离线样例。")
+            TextButton(onClick = { confirm = false }, enabled = !model.busy) { Text("用 Qwen 翻译") }
         } else {
             if (item.choices.size > 1) {
                 ChoiceMenu(item.choices[item.choiceIndex].label, item.choices.map(PreviewChoice::label), !model.busy) {
@@ -105,6 +115,7 @@ private fun PreviewCard(item: PreviewItem, model: LearningViewModel) {
             } else {
                 SupportingText(item.choices.single().label)
             }
+            analysis.readingKana?.let { Text(it) }
             analysis.romaji?.let { SupportingText(it) }
             if (model.canEditPreview(item)) {
                 TranslationsEditor(analysis.translationZh, analysis.translationEn, !model.busy) { zh, en ->
@@ -119,6 +130,13 @@ private fun PreviewCard(item: PreviewItem, model: LearningViewModel) {
                 SupportingText(listOfNotNull(word.surface, word.readingKana, word.meaningZh).distinct().joinToString(" · "))
             }
         }
+        if (analysis?.romaji == null || (analysis.model == "mock" && !item.choices[item.choiceIndex].cached)) {
+            OutlinedButton(enabled = !model.busy, onClick = { confirm = true }) { Text("用 Qwen 分析句子读音") }
+        }
+        item.newKana.forEach { kana ->
+            SupportingText(kana.key + " · " + kana.readings.joinToString("；") { listOfNotNull(it.romaji, it.usageZh).joinToString(" · ") })
+        }
+
     }
 }
 
@@ -162,6 +180,8 @@ internal fun EntryDetailScreen(model: LearningViewModel) {
     Page {
         SectionCard {
             Text(detail.entry.text, style = MaterialTheme.typography.headlineMedium)
+            SentenceSpeechButton(detail.entry.text, current.readingKana)
+            current.readingKana?.let { Text(it) }
             current.romaji?.let { SupportingText(it) }
             if (detail.variants.size > 1) {
                 val names = detail.variants.mapIndexed { index, _ -> if (index == 0) "最新版本" else "历史版本 $index" }
