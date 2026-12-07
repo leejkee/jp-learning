@@ -73,4 +73,4 @@ JVM 测试覆盖假名、抽样、复习与固定样例。API 35 模拟器运行
 | Environment secret | `ANDROID_KEY_PASSWORD` | 签名密钥密码 |
 | Environment variable | `ANDROID_SIGNING_CERT_SHA256` | 签名证书的 SHA-256 指纹，可带冒号 |
 
-发布前确认 `app/build.gradle.kts` 的 `versionName` 与标签一致，`versionCode` 大于以前的版本。审核并合并发布工作流后，在可信的 `main` 提交上创建推送注解标签，例如 `v0.1.0`。配置了部署审核时，在 Actions 批准对应的 `release` 部署。流程成功后到 GitHub Release 下载签名 APK 和 `SHA256SUMS.txt`。预发布版本使用 `v0.1.0-rc.1` 一类标签。
+发布前确认 `app/build.gradle.kts` 的 `versionName` 与标签一致，`versionCode` 大于以前的版本。审核并合并发布工作流后，在可信的 `main` 提交上创建推送注解标签，例如 `v0.1.0`。配置了部署审核时，在 Actions 批准对应的 `release` 部署。流程成功后到 GitHub Release 下载签名 APK。预发布版本使用 `v0.1.0-rc.1` 一类标签。
