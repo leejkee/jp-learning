@@ -7,6 +7,7 @@ import dev.example.jpcontext.data.settings.QwenProfile
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Base64
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -59,6 +60,58 @@ class AudioResourceTest {
             val file = temporary.newFile().apply { writeBytes(output.toByteArray()) }
             assertEquals(100L, inspectWave(file).durationMs)
         }
+    }
+
+    @Test fun inlinePcmLargerThanOldResponseLimitIsSavedAsWav() = runBlocking {
+        MockWebServer().use { server ->
+            val samples = ByteArray(144000)
+            val encoded = Base64.getEncoder().encodeToString(samples)
+            server.enqueue(MockResponse().setBody("""{"output":{"finish_reason":"stop","audio":{"url":"","data":"$encoded"}}}"""))
+            val provider = QwenSpeech(OkHttpClient(), { server.url("/synthesis") })
+            val file = temporary.newFile()
+            file.outputStream().use { output ->
+                provider.download(synthesisAsset(QwenProfile(), AudioKind.SENTENCE, "ねこです。", null), "fake-key", output)
+            }
+            assertEquals(samples.size + 44L, inspectWave(file).size)
+            assertEquals(3000L, inspectWave(file).durationMs)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun missingAudioAndBadResponsesHaveActionableErrors() {
+        MockWebServer().use { server ->
+            val provider = QwenSpeech(OkHttpClient(), { server.url("/synthesis") })
+            val asset = synthesisAsset(QwenProfile(), AudioKind.KANA, "す", null)
+            for ((response, message) in listOf(
+                """{"output":{"finish_reason":"stop","audio":{}}}""" to "语音服务未返回音频。",
+                """{"output":{"finish_reason":"stop","audio":{"data":"!"}}}""" to "语音服务返回了无效的音频数据。",
+                """{"unexpected":true}""" to "语音服务返回的结果格式不正确。",
+            )) {
+                server.enqueue(MockResponse().setBody(response))
+                val error = assertThrows(SpeechFailure::class.java) {
+                    runBlocking { provider.download(asset, "fake-key", ByteArrayOutputStream()) }
+                }
+                assertEquals(message, error.message)
+            }
+        }
+    }
+
+    @Test fun extensiblePcmHeaderIsValidButNonPcmGuidIsRejected() {
+        val canonical = wave()
+        val extensible = ByteBuffer.allocate(canonical.size + 24).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put(canonical, 0, 36)
+            putShort(20, 0xfffe.toShort())
+            putInt(4, capacity() - 8)
+            putInt(16, 40)
+            putShort(22).putShort(16).putInt(4)
+            put(byteArrayOf(1, 0, 0, 0, 0, 0, 16, 0, -128, 0, 0, -86, 0, 56, -101, 113))
+            put(canonical, 36, canonical.size - 36)
+        }.array()
+        val file = temporary.newFile().apply { writeBytes(extensible) }
+        assertEquals(100L, inspectWave(file).durationMs)
+        extensible[44] = 3 // IEEE float GUID
+        file.writeBytes(extensible)
+        assertThrows(IllegalArgumentException::class.java) { inspectWave(file) }
     }
 
     @Test fun onlyOfficialSignedAddressesCanBeUpgradedAndDownloaded() {
