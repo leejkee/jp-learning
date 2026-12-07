@@ -1,6 +1,8 @@
 package dev.example.jpcontext.data
 
 import android.content.Context
+import android.system.ErrnoException
+import android.system.OsConstants
 import androidx.room.withTransaction
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -167,7 +169,12 @@ class AudioGenerationWorker(context: Context, params: WorkerParameters) : Corout
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val message = (e as? SpeechFailure)?.message ?: "无法校验或保存音频，请检查可用空间后重试。"
+            val message = when (e) {
+                is SpeechFailure -> e.message
+                is IOException -> if (isStorageFull(e)) "手机存储空间不足，无法保存音频。"
+                    else "无法写入本地音频，请重试。"
+                else -> "准备音频时出错，请重试。"
+            }
             dao.transition(asset.id, AudioStatus.GENERATING, AudioStatus.FAILED, message)
         }
     }
@@ -196,7 +203,11 @@ class AudioGenerationWorker(context: Context, params: WorkerParameters) : Corout
                         provider.download(asset, access.key, output)
                         output.fd.sync()
                     }
-                    inspectWave(temporary)
+                    try {
+                        inspectWave(temporary)
+                    } catch (_: IllegalArgumentException) {
+                        throw SpeechFailure("下载的语音文件不是有效的 PCM WAV，请检查语音模型后重试。")
+                    }
                 }
             Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             return info
@@ -204,4 +215,10 @@ class AudioGenerationWorker(context: Context, params: WorkerParameters) : Corout
             temporary.delete()
         }
     }
+}
+
+
+private fun isStorageFull(error: IOException): Boolean = generateSequence<Throwable>(error) { it.cause }.any {
+    (it is ErrnoException && it.errno == OsConstants.ENOSPC) ||
+        it.message?.contains("No space left on device", ignoreCase = true) == true
 }

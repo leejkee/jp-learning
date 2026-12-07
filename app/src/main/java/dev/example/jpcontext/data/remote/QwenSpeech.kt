@@ -2,6 +2,8 @@ package dev.example.jpcontext.data.remote
 
 import dev.example.jpcontext.data.AudioAsset
 import dev.example.jpcontext.data.settings.Region
+import dev.example.jpcontext.data.MAX_WAVE_BYTES
+import dev.example.jpcontext.data.writeQwenAudio
 import java.io.IOException
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
@@ -28,6 +30,8 @@ import okhttp3.Response
 import okio.BufferedSink
 
 internal class SpeechFailure(message: String) : IOException(message)
+
+private const val MAX_RESPONSE_BYTES = MAX_WAVE_BYTES * 4 / 3 + 128 * 1024
 
 internal fun speechDownloadUrl(value: String): HttpUrl {
     val url = value.toHttpUrlOrNull() ?: throw SpeechFailure("语音下载地址无效。")
@@ -64,7 +68,7 @@ internal class QwenSpeech(
         }
         val request = Request.Builder().url(apiUrl(Region.valueOf(asset.region)))
             .header("Authorization", "Bearer $key").post(body).build()
-        val url = execute(request) { response ->
+        val audioResult = execute(request) { response ->
             if (!response.isSuccessful) throw SpeechFailure(when (response.code) {
                 401, 403 -> "语音合成鉴权失败，请检查密钥、区域与模型权限。"
                 400, 404 -> "语音合成请求被拒绝，请检查语音模型与音色。"
@@ -72,26 +76,41 @@ internal class QwenSpeech(
                 else -> "语音合成服务暂不可用，请稍后重试。"
             })
             val source = requireNotNull(response.body).source()
-            require(!source.request(128 * 1024L))
-            val result = Json.parseToJsonElement(source.readUtf8()).jsonObject
+            val raw = try {
+                if (source.request(MAX_RESPONSE_BYTES)) throw SpeechFailure("语音服务返回的数据超过大小限制。")
+                source.readUtf8()
+            } catch (e: IOException) {
+                throw e as? SpeechFailure ?: SpeechFailure("读取语音合成结果时连接中断，请重试。")
+            }
+            val result = Json.parseToJsonElement(raw).jsonObject
             val output = result.getValue("output").jsonObject
             require(output["finish_reason"]?.jsonPrimitive?.contentOrNull == "stop")
-            downloadUrl(requireNotNull(output.getValue("audio").jsonObject["url"]?.jsonPrimitive?.contentOrNull))
+            output.getValue("audio").jsonObject
+        }
+        val url = audioResult["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        if (url == null) {
+            val encoded = audioResult["data"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: throw SpeechFailure("语音服务未返回音频。")
+            writeQwenAudio(encoded, asset.model, destination)
+            return
         }
         // The signed download URL carries its own authorization.
-        execute(Request.Builder().url(url).build()) { response ->
+        execute(Request.Builder().url(downloadUrl(url)).build()) { response ->
             if (!response.isSuccessful) throw SpeechFailure("语音文件下载失败，请重试。")
             val audio = requireNotNull(response.body)
-            val limit = 24 * 1024 * 1024L
-            require(audio.contentLength() <= limit)
+            if (audio.contentLength() > MAX_WAVE_BYTES) throw SpeechFailure("语音文件超过大小限制。")
             audio.byteStream().use { input ->
                 val buffer = ByteArray(8192)
                 var size = 0L
                 while (true) {
-                    val count = input.read(buffer)
+                    val count = try {
+                        input.read(buffer)
+                    } catch (_: IOException) {
+                        throw SpeechFailure("音频下载中断，请重试。")
+                    }
                     if (count < 0) break
                     size += count
-                    require(size <= limit)
+                    if (size > MAX_WAVE_BYTES) throw SpeechFailure("语音文件超过大小限制。")
                     destination.write(buffer, 0, count)
                 }
             }
@@ -111,7 +130,7 @@ internal class QwenSpeech(
                     try {
                         continuation.resume(response.use(read))
                     } catch (e: Exception) {
-                        continuation.resumeWithException(e as? SpeechFailure ?: SpeechFailure("语音结果无效或无法保存。"))
+                        continuation.resumeWithException(if (e is IOException) e else SpeechFailure("语音服务返回的结果格式不正确。"))
                     }
                 }
             })

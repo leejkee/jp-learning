@@ -6,7 +6,7 @@
 | 日期 | 2026-12-06 |
 | 需求基线 | PRD.md v0.1 |
 | 开发环境 | Codex Cloud / GitHub Actions（Linux） |
-| 产物 | Android signed APK + SHA-256 |
+| 产物 | Android 签名 APK |
 
 ## 1. 技术决策
 
@@ -250,11 +250,11 @@ source .android-env/env.sh
 
 正式包名为 `dev.example.jpcontext`。发布前确认 `app/build.gradle.kts` 的 `versionName` 与标签一致，`versionCode` 大于以前的版本。发布工作流审核合并后，由维护者在可信的 `main` 提交上创建并推送注解标签。配置了部署审核时，在 Actions 批准对应的 `release` 部署。
 
-签名及校验成功后，发布任务再次确认远程标签指向已构建的提交，并检查同名 Release。GitHub Release 包含签名 universal APK、`SHA256SUMS.txt` 和 release notes。具有 SemVer 预发布标识的版本以 prerelease 形式发布。
+签名及校验成功后，发布任务再次确认远程标签指向已构建的提交，并检查同名 Release。GitHub Release 包含签名 universal APK 和 release notes。具有 SemVer 预发布标识的版本以 prerelease 形式发布。
 
 ### 9.5 手机验收流程
 
-从 GitHub Release 下载 APK（private 仓库需登录有权限账号）；按 Android 系统提示允许当前来源安装未知应用；核对 SHA-256（如具备校验工具）。首次填写 Qwen Key，测试文本/图片及语音；后续下载同签名、更高 versionCode 的 APK 覆盖升级。不要卸载来解决正常升级问题，以免丢失本地数据库；证书不一致时停止并修正发布链。
+从 GitHub Release 下载 APK（private 仓库需登录有权限账号）；按 Android 系统提示允许当前来源安装未知应用。首次填写 Qwen Key，测试文本/图片及语音；后续下载同签名、更高 versionCode 的 APK 覆盖升级。不要卸载来解决正常升级问题，以免丢失本地数据库；证书不一致时停止并修正发布链。
 
 ## 10. 测试矩阵
 
