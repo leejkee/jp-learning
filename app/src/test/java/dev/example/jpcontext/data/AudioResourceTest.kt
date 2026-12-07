@@ -16,6 +16,7 @@ import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -122,6 +123,55 @@ class AudioResourceTest {
             "https://credential@$signed", "https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com:8443/a.wav")) {
             assertThrows(SpeechFailure::class.java) { speechDownloadUrl(invalid) }
         }
+    }
+
+    @Test fun downloaded24BitPcmNormalizesToPlayable16BitWav() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"output":{"finish_reason":"stop","audio":{"url":"signed-url"}}}"""))
+            val samples = byteArrayOf(0x03, 0x22, 0x11, -1, -1, -1, 0, 0, -128)
+            server.enqueue(MockResponse().setBody(Buffer().write(wave24(samples, pad = true))))
+            val provider = QwenSpeech(OkHttpClient(), { server.url("/synthesis") }, { server.url("/sound.wav") })
+            val downloaded = temporary.newFile()
+            downloaded.outputStream().use { output ->
+                provider.download(synthesisAsset(QwenProfile(), AudioKind.SENTENCE, "はなは赤い。", null), "fake-key", output)
+            }
+
+            val converted = temporary.newFile()
+            assertEquals(converted, normalizeDownloadedWave(downloaded, converted))
+            val result = converted.readBytes()
+            val header = ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(48000, header.getInt(24))
+            assertEquals(16, header.getShort(34).toInt())
+            assertArrayEquals(byteArrayOf(0x22, 0x11, -1, -1, 0, -128), result.copyOfRange(44, result.size))
+            assertEquals(50L, inspectWave(converted).size)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test fun completeFinalOddChunkMayOmitPaddingButTruncatedFramesAreRejected() {
+        val raw = temporary.newFile()
+        val converted = temporary.newFile()
+        val bytes = wave24(ByteArray(9), pad = false)
+        raw.writeBytes(bytes)
+        assertEquals(50L, inspectWave(normalizeDownloadedWave(raw, converted)).size)
+        val truncated = bytes.copyOf(bytes.size - 1)
+        ByteBuffer.wrap(truncated).order(ByteOrder.LITTLE_ENDIAN).putInt(4, truncated.size - 8)
+        raw.writeBytes(truncated)
+        assertThrows(IllegalArgumentException::class.java) { normalizeDownloadedWave(raw, converted) }
+    }
+
+    private fun wave24(samples: ByteArray, pad: Boolean): ByteArray {
+        val size = 44 + samples.size + if (pad) samples.size % 2 else 0
+        return ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put(wave(), 0, 44)
+            putInt(4, size - 8)
+            putInt(24, 48000)
+            putInt(28, 144000)
+            putShort(32, 3)
+            putShort(34, 24)
+            putInt(40, samples.size)
+            put(samples)
+        }.array()
     }
 
     @Test fun truncatedOrMislabeledAudioCannotBecomeReady() {

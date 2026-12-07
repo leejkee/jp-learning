@@ -72,6 +72,10 @@ internal interface AudioDao {
         WHERE id = :id AND status = :previous""")
     suspend fun transition(id: String, previous: AudioStatus, status: AudioStatus, error: String? = null): Int
 
+    @Query("""UPDATE audio_assets SET status = 'PENDING', lastError = NULL
+        WHERE id = :id AND status IN ('FAILED', 'MISSING')""")
+    suspend fun requeue(id: String): Int
+
     @Query("""UPDATE audio_assets SET status = 'READY', filePath = :path, fileSha256 = :sha, fileSize = :size,
         durationMs = :duration, lastError = NULL WHERE id = :id AND status = 'GENERATING'""")
     suspend fun ready(id: String, path: String, sha: String, size: Long, duration: Long)
