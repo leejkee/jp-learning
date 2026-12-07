@@ -33,7 +33,7 @@ adb shell am start -W -n dev.example.jpcontext.debug/dev.example.jpcontext.MainA
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-JVM 测试覆盖假名、抽样、复习与固定样例；API 35 模拟器运行 Room 和 Compose 端到端测试。PR 和 main 推送触发 CI，编译、Lint、JVM 报告及 debug APK 保留七天。正式包名与发布签名在后续里程碑确认。
+JVM 测试覆盖假名、抽样、复习与固定样例。API 35 模拟器运行 Room 和 Compose 端到端测试。PR 和 main 推送触发 CI，检查 debug 与 release 变体，并将报告和 debug APK 保留七天。
 
 
 ## 手机体验
@@ -60,3 +60,17 @@ JVM 测试覆盖假名、抽样、复习与固定样例；API 35 模拟器运行
 当前阶段按导入内容补充假名音频。预置假名包需要先确认音源及分发许可。汉字独立朗读以已有明确注音的单汉字词项为限。整句用原文合成，特殊读音及默认音色仍需用真实日语样本试听。
 
 文本 Base URL 可直接从百炼工作空间复制。北京示例为 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`，请替换工作空间 ID。旧配置沿用已选区域。文本模型需支持对话和 JSON 输出。qwen3-tts-flash 输出音频，使用独立的 DashScope 语音接口。[百炼 Base URL 总览](https://help.aliyun.com/zh/model-studio/base-url) · [Qwen-TTS HTTP API](https://help.aliyun.com/zh/model-studio/qwen-tts-api)
+
+## 正式发布
+
+正式包名为 `dev.example.jpcontext`。首次发布前，仓库维护者在 GitHub 的 Settings → Environments 中创建 `release`，将部署标签限制为 `v*`，并按仓库的审批安排配置审核人。
+
+| 类型 | 名称 | 内容 |
+|---|---|---|
+| Environment secret | `ANDROID_KEYSTORE_B64` | 长期签名 keystore 的 Base64 |
+| Environment secret | `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| Environment secret | `ANDROID_KEY_ALIAS` | 签名密钥别名 |
+| Environment secret | `ANDROID_KEY_PASSWORD` | 签名密钥密码 |
+| Environment variable | `ANDROID_SIGNING_CERT_SHA256` | 签名证书的 SHA-256 指纹，可带冒号 |
+
+发布前确认 `app/build.gradle.kts` 的 `versionName` 与标签一致，`versionCode` 大于以前的版本。审核并合并发布工作流后，在可信的 `main` 提交上创建推送注解标签，例如 `v0.1.0`。配置了部署审核时，在 Actions 批准对应的 `release` 部署。流程成功后到 GitHub Release 下载签名 APK 和 `SHA256SUMS.txt`。预发布版本使用 `v0.1.0-rc.1` 一类标签。
