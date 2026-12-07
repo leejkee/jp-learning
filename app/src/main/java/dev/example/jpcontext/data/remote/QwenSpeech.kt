@@ -97,6 +97,7 @@ internal class QwenSpeech(
         // The signed download URL carries its own authorization.
         execute(Request.Builder().url(downloadUrl(url)).build()) { response ->
             if (!response.isSuccessful) throw SpeechFailure("语音文件下载失败，请重试。")
+            if (response.code == 206) throw SpeechFailure("语音服务只返回了部分文件，请重试。")
             val audio = requireNotNull(response.body)
             if (audio.contentLength() > MAX_WAVE_BYTES) throw SpeechFailure("语音文件超过大小限制。")
             audio.byteStream().use { input ->

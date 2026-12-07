@@ -19,15 +19,20 @@ private data class PcmWave(
     val bytesPerSample: Int,
     val dataOffset: Long,
     val dataSize: Long,
+    val headerNeedsRepair: Boolean,
 ) {
     val durationMs get() = (dataSize * 1000 / (channels * sampleRate * bytesPerSample)).coerceAtLeast(1)
 }
 
-private fun readPcmWave(input: RandomAccessFile): PcmWave {
+private val unknownChunkLengths = setOf(0L, 0x7fffffffL, 0xffffffffL)
+
+private fun readPcmWave(input: RandomAccessFile, downloaded: Boolean): PcmWave {
     val size = input.length()
     require(size in 44..MAX_WAVE_BYTES) { "文件大小超出范围" }
     require(input.readInt() == 0x52494646) { "响应不是 RIFF 音频" }
-    require(input.uintLE() + 8 == size) { "RIFF 长度与下载大小不符" }
+    val riffLength = input.uintLE()
+    val riffLengthMismatch = riffLength + 8 != size
+    require(downloaded || !riffLengthMismatch) { "RIFF 长度与下载大小不符" }
     require(input.readInt() == 0x57415645) { "RIFF 容器不是 WAVE" }
     var channels = 0
     var sampleRate = 0
@@ -36,7 +41,13 @@ private fun readPcmWave(input: RandomAccessFile): PcmWave {
     var dataSize = 0L
     while (input.filePointer + 8 <= size) {
         val tag = input.readInt()
-        val length = input.uintLE()
+        val declaredLength = input.uintLE()
+        // An unfinished streaming header can leave both RIFF and the final data chunk
+        // with placeholder sizes. Only use EOF this way for a completed download.
+        val openEndedData = downloaded && riffLengthMismatch && tag == 0x64617461 &&
+            (riffLength in unknownChunkLengths || (riffLength == 36L && declaredLength == 0L)) &&
+            declaredLength in unknownChunkLengths
+        val length = if (openEndedData) size - input.filePointer else declaredLength
         val chunkEnd = input.filePointer + length
         require(chunkEnd <= size) { "WAV 数据块不完整" }
         // Some exported WAVs omit the padding byte of the final odd-length chunk.
@@ -78,12 +89,12 @@ private fun readPcmWave(input: RandomAccessFile): PcmWave {
         input.seek(next)
     }
     require(input.filePointer == size && dataSize > 0) { "WAV 缺少完整音频" }
-    return PcmWave(channels, sampleRate, sampleBytes, dataOffset, dataSize)
+    return PcmWave(channels, sampleRate, sampleBytes, dataOffset, dataSize, riffLengthMismatch)
 }
 
 internal fun normalizeDownloadedWave(source: File, converted: File): File = RandomAccessFile(source, "r").use { input ->
-    val wave = readPcmWave(input)
-    if (wave.bytesPerSample == 2) return@use source
+    val wave = readPcmWave(input, downloaded = true)
+    if (wave.bytesPerSample == 2 && !wave.headerNeedsRepair) return@use source
 
     val outputSize = (wave.dataSize / wave.bytesPerSample * 2).toInt()
     input.seek(wave.dataOffset)
@@ -95,13 +106,17 @@ internal fun normalizeDownloadedWave(source: File, converted: File): File = Rand
         while (remaining > 0) {
             val count = minOf(inputBuffer.size.toLong(), remaining).toInt()
             input.readFully(inputBuffer, 0, count)
-            var out = 0
-            for (offset in 0 until count step 3) {
-                // Keep the high 16 bits of each signed little-endian sample.
-                outputBuffer[out++] = inputBuffer[offset + 1]
-                outputBuffer[out++] = inputBuffer[offset + 2]
+            if (wave.bytesPerSample == 2) {
+                output.write(inputBuffer, 0, count)
+            } else {
+                var out = 0
+                for (offset in 0 until count step 3) {
+                    // Keep the high 16 bits of each signed little-endian sample.
+                    outputBuffer[out++] = inputBuffer[offset + 1]
+                    outputBuffer[out++] = inputBuffer[offset + 2]
+                }
+                output.write(outputBuffer, 0, out)
             }
-            output.write(outputBuffer, 0, out)
             remaining -= count
         }
     }
@@ -109,7 +124,7 @@ internal fun normalizeDownloadedWave(source: File, converted: File): File = Rand
 }
 
 internal fun inspectWave(file: File): WaveAudio {
-    val wave = RandomAccessFile(file, "r").use(::readPcmWave)
+    val wave = RandomAccessFile(file, "r").use { readPcmWave(it, downloaded = false) }
     require(wave.bytesPerSample == 2) { "本地音频须为 16 位 PCM" }
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { stream ->

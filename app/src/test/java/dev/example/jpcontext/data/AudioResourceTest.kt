@@ -174,6 +174,71 @@ class AudioResourceTest {
         }.array()
     }
 
+    @Test fun completedDownloadWithStreamingHeaderIsSavedWithFinalLengths() = runBlocking {
+        MockWebServer().use { server ->
+            val canonical = wave()
+            val streaming = canonical.copyOf()
+            ByteBuffer.wrap(streaming).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putInt(4, -1)
+                putInt(40, -1)
+            }
+            server.enqueue(MockResponse().setBody("""{"output":{"finish_reason":"stop","audio":{"url":"signed-url"}}}"""))
+            server.enqueue(MockResponse().setChunkedBody(Buffer().write(streaming), 128))
+            val provider = QwenSpeech(OkHttpClient(), { server.url("/synthesis") }, { server.url("/sound.wav") })
+            val downloaded = temporary.newFile()
+            downloaded.outputStream().use { output ->
+                provider.download(synthesisAsset(QwenProfile(), AudioKind.SENTENCE, "ソフトウェアの公式アカウントです", null), "fake-key", output)
+            }
+
+            val converted = temporary.newFile()
+            assertThrows(IllegalArgumentException::class.java) { inspectWave(downloaded) }
+            assertEquals(converted, normalizeDownloadedWave(downloaded, converted))
+            assertArrayEquals(canonical, converted.readBytes())
+            assertEquals(100L, inspectWave(converted).durationMs)
+        }
+    }
+
+    @Test fun staleRiffLengthIsRewrittenOnlyWhenDeclaredChunksAreComplete() {
+        val canonical = wave()
+        val raw = temporary.newFile()
+        val converted = temporary.newFile()
+        for (declared in listOf(canonical.size - 16, canonical.size + 16)) {
+            val input = canonical.copyOf()
+            ByteBuffer.wrap(input).order(ByteOrder.LITTLE_ENDIAN).putInt(4, declared)
+            raw.writeBytes(input)
+            assertEquals(converted, normalizeDownloadedWave(raw, converted))
+            assertArrayEquals(canonical, converted.readBytes())
+            raw.writeBytes(input.copyOf(input.size - 2))
+            assertThrows(IllegalArgumentException::class.java) { normalizeDownloadedWave(raw, converted) }
+        }
+    }
+
+    @Test fun streamingLengthStillRequiresCompleteFrames() {
+        val raw = temporary.newFile()
+        val converted = temporary.newFile()
+        val input = wave().dropLast(1).toByteArray()
+        ByteBuffer.wrap(input).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putInt(4, 36)
+            putInt(40, 0)
+        }
+        raw.writeBytes(input)
+        assertThrows(IllegalArgumentException::class.java) { normalizeDownloadedWave(raw, converted) }
+    }
+
+    @Test fun partialHttpResponseIsRejectedBeforeReadingAudio() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"output":{"finish_reason":"stop","audio":{"url":"signed-url"}}}"""))
+            server.enqueue(MockResponse().setResponseCode(206).setBody(Buffer().write(wave())))
+            val provider = QwenSpeech(OkHttpClient(), { server.url("/synthesis") }, { server.url("/sound.wav") })
+            val output = ByteArrayOutputStream()
+            val error = assertThrows(SpeechFailure::class.java) {
+                runBlocking { provider.download(synthesisAsset(QwenProfile(), AudioKind.KANA, "す", null), "fake-key", output) }
+            }
+            assertEquals("语音服务只返回了部分文件，请重试。", error.message)
+            assertEquals(0, output.size())
+        }
+    }
+
     @Test fun truncatedOrMislabeledAudioCannotBecomeReady() {
         val file = temporary.newFile()
         file.writeBytes(wave().dropLast(1).toByteArray())
