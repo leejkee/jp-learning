@@ -206,14 +206,15 @@ Room v1。除使用自然键或幂等键的表外，主键用 Long 自增。时�
 2. 创建/发布 Codex Cloud 可复用环境，选择仓库，配置 Linux/JDK 与 Android SDK。若当前环境界面支持 install/setup script，调用仓库 `scripts/setup-android.sh`；首次项目还没有脚本时由 Codex 初始化或环境配置先安装工具。
 3. 初始化脚本必须幂等：安装兼容 JDK、Android command-line tools（锁定官方版本并校验 SHA-256）、SDK platform/build-tools/platform-tools；设置 ANDROID_HOME、PATH，接受 SDK licenses（遵循条款）；用 Gradle Wrapper 验证 `./gradlew --version`，预下载依赖。避免依赖 Android Studio GUI。SDK 版本及校验值在仓库记录。
 4. 配置必要依赖网络访问（Google Maven / dl.google.com、Maven Central、Gradle 分发站点及必要镜像/重定向域名）；优先限制域名，不开放任意网络。Codex Cloud 若无模拟器/KVM，不阻塞 JVM 测试；UI/Room instrumentation 通过 GitHub runner 可用的模拟器或真机验收。不要假设云环境有可用 Android SDK 或真实手机。
-5. 用户生成并安全备份长期 APK 签名 keystore（可在可信本地终端或可信管理环境使用 keytool）；在 GitHub Settings → Environments → release 中配置密钥并设置可用的审批/分支或 tag 保护。若平台方案不支持审批，用户只在审核 workflow 后手动创建版本 tag。此一次性安全管理动作不是本地应用开发。
+5. 用户生成并安全备份长期 APK 签名 keystore（可在可信本地终端或可信管理环境使用 keytool）；在 GitHub Settings → Environments → release 中配置密钥并设置可用的审批/分支或 tag 保护。若平台方案不支持审批，先审核发布 workflow，再按 §9.2 的授权流程创建版本 tag。此一次性安全管理动作不是本地应用开发。
 
 ### 9.2 分支及工作流程
 
-- main 为可发布分支；每次功能任务独立分支/PR，禁止 Codex 直接推送 main、擅自创建 release tag 或修改发布密钥。
-- 每个 PR 包含需求 ID、实现、测试结果及未验证项；CI 成功并经用户 review 后合并。
+- main 为可发布分支。每次任务使用独立分支和 PR。发布密钥由用户管理。
+- 每个 PR 包含需求 ID、实现、测试结果及未验证项。PR CI 通过后按下述流程合并。
 - `AGENTS.md` 必须声明：遵循 PRD/DEV；不扩大范围；不改变依赖/API 协议/数据库 schema/签名配置而不说明；使用 mock，不访问真实账号；不得声称未运行的测试已通过；遇到环境限制提供证据。
-- 每次迭代：Codex 实现及单元测试 → PR CI → 人工审核 → merge → 人工创建 `vX.Y.Z` tag → Release CI → 手机安装测试。预发布可用 `v0.1.0-rc.1` 等标签；失败修复后创建新 tag，不覆盖已有 release。
+- 常规迭代由 Codex 实现并提交 PR，CI 通过后由用户审核。合并后由维护者创建 `vX.Y.Z` tag，触发 Release CI，再在手机上验收。
+- 用户已授权 Bug 修复在 PR CI 通过后直接合并到 main。Codex 递增补丁版本和 Android versionCode，在合并提交上创建新 tag 并确认签名 APK 已上传。预发布可用 `v0.1.0-rc.1` 等标签，发布失败修复后使用新 tag。
 
 ### 9.3 CI（ci.yml）约束
 
