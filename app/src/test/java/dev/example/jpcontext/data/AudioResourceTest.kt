@@ -63,6 +63,54 @@ class AudioResourceTest {
         }
     }
 
+    @Test fun qwenFlashBuildsWavFromCompletedStreamWithoutFetchingSignedUrl() = runBlocking {
+        MockWebServer().use { server ->
+            val samples = ByteArray(4800) { (it % 255).toByte() }
+            val first = Base64.getEncoder().encodeToString(samples.copyOfRange(0, 2400))
+            val second = Base64.getEncoder().encodeToString(samples.copyOfRange(2400, samples.size))
+            val events = ": heartbeat\r\n\r\n" +
+                "id: 1\r\nevent: result\r\ndata: " +
+                """{"code":"","output":{"finish_reason":null,"audio":{"data":"$first","url":""}}}""" + "\r\n\r\n" +
+                "data: " + """{"output":{"finish_reason":"null","audio":{"data":"$second","url":""}}}""" + "\n\n" +
+                "data: " + """{"output":{"finish_reason":"stop","audio":{"data":"","url":"unused"}}}""" + "\n\n"
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream; charset=utf-8")
+                .setChunkedBody(events, 71))
+            val provider = QwenSpeech(OkHttpClient(), { server.url("/synthesis") }, {
+                throw AssertionError("Completed PCM stream must not download a WAV")
+            })
+            val file = temporary.newFile()
+            file.outputStream().use { output ->
+                provider.download(synthesisAsset(QwenProfile(), AudioKind.SENTENCE, "ソフトウェアの公式アカウントです", null), "fake-key", output)
+            }
+            assertEquals("enable", server.takeRequest().getHeader("X-DashScope-SSE"))
+            assertEquals(1, server.requestCount)
+            assertEquals(100L, inspectWave(file).durationMs)
+            assertArrayEquals(samples, file.readBytes().copyOfRange(44, 4844))
+        }
+    }
+
+    @Test fun interruptedOrFailedSpeechStreamsDoNotWritePartialWav() {
+        MockWebServer().use { server ->
+            val provider = QwenSpeech(OkHttpClient(), { server.url("/synthesis") })
+            val asset = synthesisAsset(QwenProfile(), AudioKind.KANA, "す", null)
+            val samples = """{"output":{"finish_reason":null,"audio":{"data":"AQI="}}}"""
+            val events = "data: $samples\n\n"
+            for (body in listOf(
+                events,
+                events + "data: " + """{"code":"InternalError"}""" + "\n\n",
+                events + "data: " + """{"output":{"finish_reason":"stop","audio":{"data":"AQ=="}}}""" + "\n\n",
+            )) {
+                server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(body))
+                val output = ByteArrayOutputStream()
+                assertThrows(SpeechFailure::class.java) {
+                    runBlocking { provider.download(asset, "fake-key", output) }
+                }
+                assertEquals(0, output.size())
+            }
+            assertEquals(3, server.requestCount)
+        }
+    }
+
     @Test fun inlinePcmLargerThanOldResponseLimitIsSavedAsWav() = runBlocking {
         MockWebServer().use { server ->
             val samples = ByteArray(144000)
