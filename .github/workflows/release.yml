@@ -138,4 +138,4 @@ jobs:
           fi
           asset_version=${GITHUB_REF_NAME/+/-build.}
           gh release create "$GITHUB_REF_NAME" "dist/japanese-learning-$asset_version.apk" dist/SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "日语语境学习 $GITHUB_REF_NAME" "${flags[@]}"
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "日本语入门助手 $GITHUB_REF_NAME" "${flags[@]}"
