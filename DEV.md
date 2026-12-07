@@ -1,4 +1,4 @@
-# 日语语境学习 App — 开发设计文档（DEV）
+# 日本语入门助手 — 开发设计文档（DEV）
 
 | 属性 | 内容 |
 |---|---|
@@ -220,10 +220,15 @@ Room v1。除使用自然键或幂等键的表外，主键用 Long 自增。时�
 触发 pull_request 及 push main，默认 `permissions: contents: read`。使用 GitHub-hosted Linux runner，安装与项目一致的 JDK/SDK，配置 Gradle 缓存，执行：
 
 ```bash
+./scripts/setup-android.sh
+source .android-env/env.sh
 ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+./gradlew --no-daemon :app:lintRelease :app:testReleaseUnitTest :app:assembleRelease
 ```
 
-保存 test/lint 报告；可将 debug APK 作为短期 Actions artifact（如 7 天）用于快速试用，但 debug 签名不作为长期升级链。Instrumentation 测试独立 job（有 emulator 支持时）执行 `:app:connectedDebugAndroidTest`；若不可用必须记录原因并纳入真机验证。真实 Qwen API 不参与自动 CI。
+本地 Linux x86_64 环境也可在仓库根目录执行上述命令。初始化脚本可重复运行，复用已有 JDK 17 和 Android SDK。运行前请阅读 [Android SDK 条款](https://developer.android.com/studio/terms)。
+
+保存 test/lint 报告。调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`，也可从 Actions 的 `debug-apk` 产物获取，保留七天。调试签名不作为长期升级链。连接测试设备后可执行 `adb install -r app/build/outputs/apk/debug/app-debug.apk` 并打开应用。Instrumentation 测试独立 job（有 emulator 支持时）执行 `:app:connectedDebugAndroidTest`；若不可用必须记录原因并纳入真机验证。真实 Qwen API 不参与自动 CI。
 
 ### 9.4 Release（release.yml）约束
 
@@ -233,7 +238,19 @@ Room v1。除使用自然键或幂等键的表外，主键用 Long 自增。时�
 
 发布任务只有 `contents: write` 权限，使用内置 `GITHUB_TOKEN`。签名密钥由仓库维护者配置在环境 secrets 中。签名步骤在 runner 临时目录解码 keystore，用 Android Build Tools 35.0.0 对齐、签名、校验证书指纹，并清理临时文件。APK 采用长期签名证书，调试包使用单独的 `.debug` 包名。签名证书指纹配置为环境变量 `ANDROID_SIGNING_CERT_SHA256`。
 
-签名及校验成功后，发布任务再次确认远程标签指向已构建的提交，并检查同名 Release。GitHub Release 包含签名 universal APK 和 release notes。具有 SemVer 预发布标识的版本以 prerelease 形式发布。环境配置和发布步骤见 [README.md](README.md#正式发布)。
+首次发布前，仓库维护者在 GitHub Settings → Environments 中创建 `release`，将部署标签限制为 `v*`，并按仓库的审批安排配置审核人。
+
+| 类型 | 名称 | 内容 |
+|---|---|---|
+| Environment secret | `ANDROID_KEYSTORE_B64` | 长期签名 keystore 的 Base64 |
+| Environment secret | `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| Environment secret | `ANDROID_KEY_ALIAS` | 签名密钥别名 |
+| Environment secret | `ANDROID_KEY_PASSWORD` | 签名密钥密码 |
+| Environment variable | `ANDROID_SIGNING_CERT_SHA256` | 签名证书的 SHA-256 指纹，可带冒号 |
+
+正式包名为 `dev.example.jpcontext`。发布前确认 `app/build.gradle.kts` 的 `versionName` 与标签一致，`versionCode` 大于以前的版本。发布工作流审核合并后，由维护者在可信的 `main` 提交上创建并推送注解标签。配置了部署审核时，在 Actions 批准对应的 `release` 部署。
+
+签名及校验成功后，发布任务再次确认远程标签指向已构建的提交，并检查同名 Release。GitHub Release 包含签名 universal APK 和 release notes。具有 SemVer 预发布标识的版本以 prerelease 形式发布。
 
 ### 9.5 手机验收流程
 
