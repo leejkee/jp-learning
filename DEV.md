@@ -213,7 +213,8 @@ Room v1。除使用自然键或幂等键的表外，主键用 Long 自增。时�
 - main 为可发布分支；每次功能任务独立分支/PR，禁止 Codex 直接推送 main、擅自创建 release tag 或修改发布密钥。
 - 每个 PR 包含需求 ID、实现、测试结果及未验证项；CI 成功并经用户 review 后合并。
 - `AGENTS.md` 必须声明：遵循 PRD/DEV；不扩大范围；不改变依赖/API 协议/数据库 schema/签名配置而不说明；使用 mock，不访问真实账号；不得声称未运行的测试已通过；遇到环境限制提供证据。
-- 每次迭代：Codex 实现及单元测试 → PR CI → 人工审核 → merge → 人工创建 `vX.Y.Z` tag → Release CI → 手机安装测试。预发布可用 `v0.1.0-rc.1` 等标签；失败修复后创建新 tag，不覆盖已有 release。
+- 常规迭代由 Codex 实现并提交 PR，CI 通过后由用户审核。合并后由维护者创建 `vX.Y.Z` tag，触发 Release CI，再在手机上验收。
+- 用户已授权 Bug 修复在 PR CI 通过后直接合并到 main。Codex 递增补丁版本和 Android versionCode，在合并提交上创建新 tag 并确认签名 APK 已上传。预发布可用 `v0.1.0-rc.1` 等标签，发布失败修复后使用新 tag。
 
 ### 9.3 CI（ci.yml）约束
 
