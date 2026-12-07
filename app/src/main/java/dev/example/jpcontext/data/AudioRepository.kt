@@ -19,6 +19,7 @@ import dev.example.jpcontext.domain.KanaCatalog
 import dev.example.jpcontext.domain.KanaText
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -82,6 +83,7 @@ internal class AudioRepository(context: Context, private val database: LearningD
                     if (version == null && target in linked) return
                     dao.insert(asset)
                     dao.link(PronunciationAudio(selected.id, target, asset.id))
+                    if (version != null) dao.requeue(asset.id)
                 }
                 register(SENTENCE_AUDIO, AudioKind.SENTENCE, entry.text, selected.readingKana)
                 for (token in learning.tokens(selected.id)) {
@@ -117,9 +119,7 @@ internal class AudioRepository(context: Context, private val database: LearningD
     fun observeVersion(version: Long) = dao.observeVersion(version)
 
     suspend fun retry(id: String) {
-        val candidate = dao.get(id) ?: return
-        if (candidate.status !in setOf(AudioStatus.MISSING, AudioStatus.FAILED)) return
-        if (dao.transition(id, candidate.status, AudioStatus.PENDING) > 0) resume()
+        if (dao.requeue(id) > 0) resume()
     }
 
     suspend fun localPath(asset: AudioAsset): File? = withContext(Dispatchers.IO) {
@@ -195,7 +195,9 @@ class AudioGenerationWorker(context: Context, params: WorkerParameters) : Corout
         for (directory in listOf(file.parentFile, temporary.parentFile)) {
             if (directory != null && !directory.isDirectory && !directory.mkdirs()) throw IOException()
         }
+        val converted = File(temporary.parentFile, "${asset.id}.pcm16.part")
         try {
+            var readyFile = temporary
             val info = runCatching { inspectWave(temporary) }.getOrNull()
                 ?.takeIf { asset.fileSha256 == null || it.sha256 == asset.fileSha256 }
                 ?: run {
@@ -204,15 +206,18 @@ class AudioGenerationWorker(context: Context, params: WorkerParameters) : Corout
                         output.fd.sync()
                     }
                     try {
-                        inspectWave(temporary)
-                    } catch (_: IllegalArgumentException) {
-                        throw SpeechFailure("下载的语音文件不是有效的 PCM WAV，请检查语音模型后重试。")
+                        readyFile = normalizeDownloadedWave(temporary, converted)
+                        if (readyFile == converted) RandomAccessFile(converted, "rw").use { it.fd.sync() }
+                        inspectWave(readyFile)
+                    } catch (e: IllegalArgumentException) {
+                        throw SpeechFailure("音频格式校验失败：${e.message}。")
                     }
                 }
-            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            Files.move(readyFile.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             return info
         } finally {
             temporary.delete()
+            converted.delete()
         }
     }
 }

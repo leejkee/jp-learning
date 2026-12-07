@@ -13,46 +13,104 @@ internal const val MAX_WAVE_BYTES = 24 * 1024 * 1024L
 
 internal data class WaveAudio(val size: Long, val durationMs: Long, val sha256: String)
 
-internal fun inspectWave(file: File): WaveAudio = RandomAccessFile(file, "r").use { input ->
+private data class PcmWave(
+    val channels: Int,
+    val sampleRate: Int,
+    val bytesPerSample: Int,
+    val dataOffset: Long,
+    val dataSize: Long,
+) {
+    val durationMs get() = (dataSize * 1000 / (channels * sampleRate * bytesPerSample)).coerceAtLeast(1)
+}
+
+private fun readPcmWave(input: RandomAccessFile): PcmWave {
     val size = input.length()
-    require(size >= 44 && size <= MAX_WAVE_BYTES)
-    require(input.readInt() == 0x52494646 && input.uintLE() + 8 == size && input.readInt() == 0x57415645)
-    var bytesPerSecond = 0L
-    var frameSize = 0
+    require(size in 44..MAX_WAVE_BYTES) { "文件大小超出范围" }
+    require(input.readInt() == 0x52494646) { "响应不是 RIFF 音频" }
+    require(input.uintLE() + 8 == size) { "RIFF 长度与下载大小不符" }
+    require(input.readInt() == 0x57415645) { "RIFF 容器不是 WAVE" }
+    var channels = 0
+    var sampleRate = 0
+    var sampleBytes = 0
+    var dataOffset = 0L
     var dataSize = 0L
     while (input.filePointer + 8 <= size) {
         val tag = input.readInt()
         val length = input.uintLE()
-        val next = input.filePointer + length + (length % 2)
-        require(next <= size)
+        val chunkEnd = input.filePointer + length
+        require(chunkEnd <= size) { "WAV 数据块不完整" }
+        // Some exported WAVs omit the padding byte of the final odd-length chunk.
+        val next = if (chunkEnd == size) chunkEnd else chunkEnd + length % 2
         when (tag) {
-            0x666d7420 -> { // fmt
-                require(bytesPerSecond == 0L && length >= 16)
+            0x666d7420 -> {
+                require(channels == 0 && length >= 16) { "WAV 格式块无效" }
                 val format = input.ushortLE()
-                val channels = input.ushortLE()
-                val sampleRate = input.uintLE()
-                bytesPerSecond = input.uintLE()
-                frameSize = input.ushortLE()
-                require(input.ushortLE() == 16 && channels in 1..2 && sampleRate in 8000L..48000L &&
-                    frameSize == channels * 2 && bytesPerSecond == sampleRate * frameSize)
-                // WAVE_FORMAT_EXTENSIBLE uses the same PCM samples with an explicit format GUID.
+                channels = input.ushortLE()
+                val rate = input.uintLE()
+                val bytesPerSecond = input.uintLE()
+                val frameSize = input.ushortLE()
+                val bits = input.ushortLE()
+                require(bits in setOf(16, 24) && channels in 1..2 && rate in 8000L..48000L) {
+                    "不支持的 PCM 参数（${bits} 位，${rate} Hz，${channels} 声道）"
+                }
+                sampleRate = rate.toInt()
+                sampleBytes = bits / 8
+                require(frameSize == channels * sampleBytes && bytesPerSecond == rate * frameSize) {
+                    "WAV 采样参数不一致"
+                }
                 if (format == 0xfffe) {
-                    require(length >= 40 && input.ushortLE() in 22..(length - 18).toInt())
-                    require(input.ushortLE() == 16)
-                    input.skipBytes(4) // Channel mask
-                    require(ByteArray(16).also(input::readFully).contentEquals(pcmFormatGuid))
+                    require(length >= 40 && input.ushortLE() in 22..(length - 18).toInt()) { "WAV 扩展格式块不完整" }
+                    require(input.ushortLE() == bits) { "WAV 有效位深与容器位深不一致" }
+                    input.skipBytes(4)
+                    require(ByteArray(16).also(input::readFully).contentEquals(pcmFormatGuid)) { "WAV 扩展编码不是 PCM" }
                 } else {
-                    require(format == 1)
+                    require(format == 1) { "WAV 编码不是整数 PCM" }
                 }
             }
-            0x64617461 -> { // data
-                require(dataSize == 0L && length > 0 && frameSize > 0 && length % frameSize == 0L)
+            0x64617461 -> {
+                require(dataSize == 0L && length > 0 && sampleBytes > 0 && length % (channels * sampleBytes) == 0L) {
+                    "WAV 音频帧不完整"
+                }
+                dataOffset = input.filePointer
                 dataSize = length
             }
         }
         input.seek(next)
     }
-    require(input.filePointer == size && bytesPerSecond > 0 && dataSize > 0)
+    require(input.filePointer == size && dataSize > 0) { "WAV 缺少完整音频" }
+    return PcmWave(channels, sampleRate, sampleBytes, dataOffset, dataSize)
+}
+
+internal fun normalizeDownloadedWave(source: File, converted: File): File = RandomAccessFile(source, "r").use { input ->
+    val wave = readPcmWave(input)
+    if (wave.bytesPerSample == 2) return@use source
+
+    val outputSize = (wave.dataSize / wave.bytesPerSample * 2).toInt()
+    input.seek(wave.dataOffset)
+    converted.outputStream().buffered().use { output ->
+        output.write(pcmWaveHeader(outputSize, wave.channels, wave.sampleRate))
+        val inputBuffer = ByteArray(8190)
+        val outputBuffer = ByteArray(inputBuffer.size / 3 * 2)
+        var remaining = wave.dataSize
+        while (remaining > 0) {
+            val count = minOf(inputBuffer.size.toLong(), remaining).toInt()
+            input.readFully(inputBuffer, 0, count)
+            var out = 0
+            for (offset in 0 until count step 3) {
+                // Keep the high 16 bits of each signed little-endian sample.
+                outputBuffer[out++] = inputBuffer[offset + 1]
+                outputBuffer[out++] = inputBuffer[offset + 2]
+            }
+            output.write(outputBuffer, 0, out)
+            remaining -= count
+        }
+    }
+    converted
+}
+
+internal fun inspectWave(file: File): WaveAudio {
+    val wave = RandomAccessFile(file, "r").use(::readPcmWave)
+    require(wave.bytesPerSample == 2) { "本地音频须为 16 位 PCM" }
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { stream ->
         val buffer = ByteArray(8192)
@@ -62,7 +120,7 @@ internal fun inspectWave(file: File): WaveAudio = RandomAccessFile(file, "r").us
             digest.update(buffer, 0, count)
         }
     }
-    WaveAudio(size, (dataSize * 1000 / bytesPerSecond).coerceAtLeast(1), digest.digest().hex())
+    return WaveAudio(file.length(), wave.durationMs, digest.digest().hex())
 }
 
 private fun RandomAccessFile.uintLE(): Long = Integer.reverseBytes(readInt()).toLong() and 0xffffffffL
@@ -84,12 +142,17 @@ internal fun writeQwenAudio(encoded: String, model: String, output: OutputStream
         // Qwen3-TTS-Flash returns 24 kHz, mono, signed 16-bit PCM for raw audio data.
         if (model != "qwen3-tts-flash" || audio.isEmpty() || audio.size % 2 != 0 || audio.size + 44 > MAX_WAVE_BYTES)
             throw SpeechFailure("语音服务返回了不支持的音频格式。")
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-        header.put("RIFF".encodeToByteArray()).putInt(36 + audio.size)
-        header.put("WAVEfmt ".encodeToByteArray()).putInt(16)
-        header.putShort(1).putShort(1).putInt(24000).putInt(48000).putShort(2).putShort(16)
-        header.put("data".encodeToByteArray()).putInt(audio.size)
-        output.write(header.array())
+        output.write(pcmWaveHeader(audio.size, channels = 1, sampleRate = 24000))
     }
     output.write(audio)
 }
+
+
+private fun pcmWaveHeader(size: Int, channels: Int, sampleRate: Int): ByteArray =
+    ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+        put("RIFF".encodeToByteArray()).putInt(36 + size)
+        put("WAVEfmt ".encodeToByteArray()).putInt(16)
+        putShort(1).putShort(channels.toShort()).putInt(sampleRate)
+        putInt(sampleRate * channels * 2).putShort((channels * 2).toShort()).putShort(16)
+        put("data".encodeToByteArray()).putInt(size)
+    }.array()
