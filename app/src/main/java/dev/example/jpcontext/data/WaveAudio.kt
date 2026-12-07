@@ -163,7 +163,7 @@ internal fun writeQwenAudio(encoded: String, model: String, output: OutputStream
 }
 
 
-private fun pcmWaveHeader(size: Int, channels: Int, sampleRate: Int): ByteArray =
+internal fun pcmWaveHeader(size: Int, channels: Int, sampleRate: Int): ByteArray =
     ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
         put("RIFF".encodeToByteArray()).putInt(36 + size)
         put("WAVEfmt ".encodeToByteArray()).putInt(16)
